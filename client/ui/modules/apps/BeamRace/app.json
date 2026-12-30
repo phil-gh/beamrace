@@ -1,0 +1,14 @@
+{
+  "domElement": "<beam-race></beam-race>",
+  "name": "BeamRace",
+  "types": ["ui.apps.categories.racing"],
+  "description": "BeamRace: shared routes, races and ghosts (BeamNG.Earth + BeamMP)",
+  "css": { "left": "20px", "top": "120px", "width": "340px", "height": "420px", "min-width": "280px", "min-height": "160px" },
+  "author": "BeamRace",
+  "version": "1.0",
+  "directive": "beamRace",
+  "appName": "beamRace",
+  "category": "BeamNG.Earth",
+  "isAuxiliary": false,
+  "interactive": "required"
+}

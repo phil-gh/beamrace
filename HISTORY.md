@@ -1,0 +1,17 @@
+# History
+
+Short record of the work so far (Dec 2026).
+
+1. **Routes and timing:** routes from BeamNG.Earth's GPS stops, saved on the server; checkpoints, splits, a shared
+   scoreboard; chat commands `/race …`.
+2. **Box ghost:** the record run, played back as a see-through box.
+3. **One race at a time:** started by anyone, for everyone; live standings; anyone may end it; late joiners get it.
+4. **UI app:** route list with best times, start, delete, save the GPS route, race clock and standings, end race,
+   ghost mode.
+5. **Ghost car (experimental):** the record run's real car, recorded from BeamMP's own packets and replayed as a
+   virtual BeamMP player with the per-vehicle ghost flag (no collisions with it; real cars still collide). Kept alive
+   past BeamNG.Earth's remote-player handling (anchor, retain list). Drawn 50 % transparent.
+6. **Standing starts:** stop 1 = spawn point, stop 2 = start line; timed only after stopping at the spawn point;
+   Teleport button (spawn point, facing the line); start / finish lines as line crossings, drawn as see-through gates.
+   Routes saved before show as old.
+7. **Repo prep:** paths made configurable, test players renamed, README / AGENTS.md / this file, git repo.
