@@ -297,13 +297,18 @@ check(not late.gpsSet and uiState(late).race and last(late):find('next start'), 
 check(uiState(late).selected == 'loop-1', 'a late joiner has the race\'s route selected')
 clients[2] = nil
 
--- Start again (anyone, nobody else far into a run): Friend gets Alice's ghost; no ghost car among the cars on the grid
+-- Start again (anyone, nobody else far into a run): Friend gets Alice's ghost; its car loads parked over the grid, hidden
 local vehs = #friend.veh
 friend:say('/race loop-1')
 check(#uiState(alice).race.standings == 0 and uiState(alice).state == 'loading', 'a new start resets the race')
 frames({ alice, friend }, 3)
-check(#friend.veh == vehs, 'no ghost car before GO')
+local function lastZ() return jsonDecode(friend.pos[#friend.pos]:match('^p:250%-0:(.*)$')).pos[3] end
+check(#friend.veh == vehs + 1 and friend.veh[#friend.veh]:find('^s:USER:ghost Alice:'), 'ghost car loading before GO')
+check(friend.alpha and friend.alpha[2] == 0, 'hidden while we are held')
+local parkedZ = lastZ()
+check(#friend.inp == 0, 'no inputs to it before GO')
 launch({ alice, friend })
+check(lastZ() < parkedZ - 40, 'down from its parking at GO')
 expect = (2000 + back(friend)) / 20
 friend.pos, friend.inp, friend.fast = {}, {}, {}
 friend:drive({ { friend.lat, friend.lon }, A, B, A, { A[1] - 0.0002, A[2] } }, 20)
@@ -413,8 +418,8 @@ check(running(alice), 'GO')
 frames({ friend }, 1.5)          -- (far off: teleported first)
 check(running(friend), 'the slow player gets their own countdown')
 
--- right after GO the ghost car's place is still beside us: the box meanwhile
-check(#friend.veh == spawns + 1 or (friend.labels['ghost Friend'] or 0) > 0, 'box till the ghost car is clear of us')
+-- the ghost car is there at GO (it loaded parked during the countdown), not the box
+check(friend.veh[#friend.veh]:find('^s:USER:ghost Friend:') and friend.alpha[2] == 0.5, 'ghost car there right after GO')
 
 -- a teleport cancels a run
 alice.M.onBeamNGEarthTeleported({})

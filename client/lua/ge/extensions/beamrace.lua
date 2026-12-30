@@ -26,6 +26,7 @@ local CAR_DT = 0.1       -- s between real-car samples
 local CAR_MAX = 18000    -- samples (30 min)
 local CAR_SEND = 1 / 30  -- s between position packets to the ghost car (BeamMP sends 50 a second)
 local CAR_CLEAR = 15     -- m: the ghost car spawns only this far from us (it is solid until its ghost flag is on)
+local CAR_PARK = 50      -- m: over its start, hidden, the ghost car loads there while we are held (it takes seconds)
 local FAKE = 250         -- the ghost car's BeamMP player id (the server's start at 0)
 local SID = FAKE .. '-0'
 local CHUNK = 16000      -- bytes of ghost data per message (BeamNG.Earth itself sends 24 KB ones)
@@ -323,7 +324,7 @@ local function carSpawn(x, y, z, rot)
   gc.spawned, gc.ii, gc.lastGt, gc.flagT = true, 1, -1, 0
 end
 
-local function carUpdate(a, p, gt, dtReal)
+local function carUpdate(a, p, gt, dtReal, parked)
   if not (ghost and ghost.car and ghostMode == 'car' and mpOk()) then return carDespawn() end
   if a.rebasing and a.rebasing() then return end
   local ma = package.loaded['beamngEarth/mpanchor']
@@ -339,18 +340,21 @@ local function carUpdate(a, p, gt, dtReal)
   gc.sendT = CAR_SEND
   local x, y, z, rot, vel, rvel = carPose(a, gt)
   if not x then return end
+  if parked then z, vel, rvel = z + CAR_PARK, { 0, 0, 0 }, { 0, 0, 0 } end   -- (BeamMP teleports it down at GO)
+  if parked ~= gc.parked then gc.parked, gc.flagT = parked, 0 end
   g('positionGE').handle('p:' .. SID .. ':' .. jsonEncode({ pos = { x, y, z }, rot = rot, vel = vel, rvel = rvel,
     tim = clock + 10, ping = 0 }))
   if not gc.spawned then
     local px, py = a.toGame(p.lat, p.lon, p.alt or 0)
-    if px and (x - px) ^ 2 + (y - py) ^ 2 < CAR_CLEAR ^ 2 then return end
+    if not parked and px and (x - px) ^ 2 + (y - py) ^ 2 < CAR_CLEAR ^ 2 then return end
     carSpawn(x, y, z, rot)
     if not gc.spawned then return end
   end
   local c = ghost.car
+  if parked then gc.lastGt, gc.ii = -1, 1 end      -- (its inputs from GO on)
   if gt < gc.lastGt then gc.ii = 1 end              -- (played again from the start: from its first, full input state)
   gc.lastGt = gt
-  while c.i[gc.ii] and c.i[gc.ii][1] <= gt do
+  while not parked and c.i[gc.ii] and c.i[gc.ii][1] <= gt do
     if next(c.i[gc.ii][2]) then g('MPInputsGE').handle('i:' .. SID .. ':' .. jsonEncode(c.i[gc.ii][2])) end
     gc.ii = gc.ii + 1
   end
@@ -362,7 +366,7 @@ local function carUpdate(a, p, gt, dtReal)
     if id and id >= 0 then
       g('be'):queueObjectFastLua(id, 'obj:setGhostEnabled(true)')
       local o = g('getObjectByID') and g('getObjectByID')(id)
-      if o and o.setMeshAlpha then o:setMeshAlpha(GHOST_ALPHA, '') end
+      if o and o.setMeshAlpha then o:setMeshAlpha(parked and 0 or GHOST_ALPHA, '') end
     end
   end
 end
@@ -717,8 +721,8 @@ function M.onUpdate(dtReal, dtSim)
   drawGate(a, route.gStart, 'start', p)
   drawGate(a, route.gFin, 'finish', p)
   local gt = state == 'running' and t or 0
-  if ghost and not held() then carUpdate(a, p, gt, dtReal) end     -- (not solid among the cars on the grid)
-  if ghost and (ghostMode == 'box' or ghostMode == 'car' and not gc.spawned) then drawGhost(a, gt) end
+  if ghost then carUpdate(a, p, gt, dtReal, held()) end            -- (held: parked over the grid, see CAR_PARK)
+  if ghost and (ghostMode == 'box' or ghostMode == 'car' and (not gc.spawned or gc.parked)) then drawGhost(a, gt) end
 end
 
 function M.onBeamNGEarthTeleported()
