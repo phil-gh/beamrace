@@ -1,4 +1,4 @@
--- Dev only, never in beamrace.zip (dev.ps1 links it into the game): server/main.lua runs inside the game, so single
+-- Dev only, never in beamrace.zip (dev.sh / dev.ps1 link it into the game): server/main.lua runs inside the game, so single
 -- player needs no BeamMP server, and both sides reload when their file is saved. The race on is lost then; routes and
 -- times stay (in the user folder, settings/beamraceDev/).
 local M = {}
