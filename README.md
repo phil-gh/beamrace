@@ -93,7 +93,9 @@ Or in chat:
 as a virtual BeamMP player through BeamMP's own remote-car code, with BeamNG's per-vehicle ghost flag on: it drives
 through cars, all other cars collide as usual, and it is drawn half see-through. It starts at GO, and spawns only when you are 15 m clear
 of its place (the box meanwhile, and on the grid). Records set before this version have no car recording: the box.
-A new record's ghost reaches the others at the next race start.
+A record run is recorded on for 30 s past the finish, so its ghost drives on (or crashes) after the line; it goes up at
+the finish and again with those 30 s (sooner on a teleport, a new start or the race ended). A new record's ghost
+reaches the others at the next race start.
 
 ## Files
 
