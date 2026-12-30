@@ -37,9 +37,9 @@ with `/` in its paths (Windows PowerShell 5.1's `Compress-Archive` writes `\`: u
 powershell -ExecutionPolicy Bypass -File dev.ps1            # Windows, once; -Remove takes the links away
 ```
 
-`dev.sh` starts `$BEAMNG_EARTH`, else the BeamNG.Earth AppImage next to the repo (`--link-only`: none); its user folder
-is `$BEAMNG_USER` (default `~/.local/share/BeamNG/BeamNG.drive/current`). Then play BeamNG.Earth in single player and add
-the BeamRace UI app. No BeamMP server, no
+`dev.sh` starts the BeamNG.Earth AppImage next to the repo, if there is one (`--link-only`: not); its user folder is
+`$BEAMNG_USER` (default `~/.local/share/BeamNG/BeamNG.drive/current`). `dev.ps1` from before the Linux one: move the
+`beamrace_dev` folder out of `mods/unpacked` first. Then play BeamNG.Earth in single player and add the BeamRace UI app. No BeamMP server, no
 auth key, no zip: `server/main.lua` runs inside the game, and saving it or the client's Lua reloads both (the race on
 is lost: Start again); saving the app's `app.js` reloads the UI. Routes and times: `settings/beamraceDev/` in the user
 folder (`settings/beamracedev/` on Linux). Not testable this way: several players, the ghost car (the box only), chat commands.

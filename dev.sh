@@ -1,8 +1,8 @@
 #!/bin/sh
 # Dev setup (Linux; dev.ps1 on Windows): links the client, the dev extension and the server plugin into BeamNG's user
 # folder, then starts BeamNG.Earth. Save a file and it reloads in the running game. --remove takes the links away.
-#   BEAMNG_USER   the game's user folder (default ~/.local/share/BeamNG/BeamNG.drive/current)
-#   BEAMNG_EARTH  what starts the game (default: the BeamNG.Earth AppImage next to this repo); --link-only: none
+#   BEAMNG_USER  the game's user folder (default ~/.local/share/BeamNG/BeamNG.drive/current)
+#   --link-only  links only (the game already running); the game started: the BeamNG.Earth AppImage next to this repo
 set -e
 cd "$(dirname "$0")"
 repo=$(pwd)
@@ -20,7 +20,6 @@ if [ "$1" = --remove ]; then echo 'links removed'; exit 0; fi
 echo "linked into $user"
 [ "$1" = --link-only ] && exit 0
 
-if [ -n "$BEAMNG_EARTH" ]; then exec $BEAMNG_EARTH; fi
 # (from its own folder: the BeamMP launcher writes its Launcher.cfg where it starts)
 for f in ../BeamNG.Earth-*.AppImage; do [ -x "$f" ] && cd .. && exec "./${f#../}"; done
-echo 'start the game yourself (or set BEAMNG_EARTH)'
+echo 'no BeamNG.Earth AppImage next to the repo: start the game yourself'
