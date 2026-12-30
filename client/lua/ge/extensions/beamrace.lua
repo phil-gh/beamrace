@@ -439,19 +439,20 @@ local function updateStart(a, dtReal)
   if state == 'loading' then
     grid.wait = grid.wait + dtReal
     flash(loadingText(), 0.5, 2)
-    if not (a and a.ready()) or (a.rebasing and a.rebasing()) or grid.needTp then return end
-    if not grid.placed then
+    local busy = not (a and a.ready()) or (a.rebasing and a.rebasing()) or grid.needTp
+    if not busy and not grid.placed then
       if grid.wait > 0.2 then grid.placed = place(a) end
-      return
+    elseif not busy then
+      grid.settled = roadsLoaded() and grid.settled + dtReal or 0
+      if grid.settled >= SETTLE and not grid.sent then
+        grid.sent = true
+        place(a)                            -- (again: onto the finished road)
+        send('brcReady', { id = route.id })
+      end
     end
-    grid.settled = roadsLoaded() and grid.settled + dtReal or 0
-    if grid.settled >= SETTLE and not grid.sent then
-      grid.sent = true
-      place(a)                              -- (again: onto the finished road)
-      send('brcReady', { id = route.id })
-    end
+    -- (the server's go is final: also with our car never placed, or a teleport that never said it was done)
     if grid.go then
-      if not grid.sent then place(a) end    -- (the server waited long enough)
+      if not grid.sent and not busy then place(a) end   -- (the server waited long enough)
       state, grid.count, grid.n = 'countdown', COUNT, COUNT + 1
       banner = nil
       pushUi()

@@ -376,6 +376,18 @@ check(math.abs(alice.lat - S[1]) < 1e-9 and math.abs(alice.lon - S[2]) < 1e-9, '
 frames({ alice }, 1.5)
 check(alice.tps[#alice.tps][3] == false, 'turned to face the start line, not reset')
 
+-- a teleport that never says it is done (BeamNG.Earth fires the event only on a world-ready change): the server's
+-- go releases that player all the same
+friend.lat = A[1] + 0.01
+alice.M.ui('start', 'loop-1')
+friend.teleported = false
+frames({ alice, friend }, 4)
+check(uiState(friend).state == 'loading', 'teleport unconfirmed: still loading')
+later = later + 31
+serverEvent('brcTick')
+frames({ alice, friend }, 3.5)
+check(running(friend), 'the server\'s go releases a player whose teleport never finished')
+
 -- a player who never reports: the countdown after 30 s
 alice.M.ui('start', 'loop-1')
 frames({ alice }, 4)
