@@ -79,7 +79,7 @@ local function stateMsg()
   local routes = {}
   for name, r in pairs(db.routes) do
     local v2 = r.v == 2
-    routes[#routes + 1] = { name = name, by = r.by, cps = #r.points - 3, dist = r.dist, old = not v2,
+    routes[#routes + 1] = { name = name, rev = r.rev, by = r.by, cps = #r.points - 3, dist = r.dist, old = not v2,
       spawn = v2 and r.points[1] or nil, start = v2 and r.points[2] or nil,
       best = r.best and { by = r.best.by, t = r.best.t } }
   end

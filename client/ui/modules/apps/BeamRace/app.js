@@ -1,58 +1,94 @@
-// BeamRace UI app: the saved routes (best time, start, delete), saving the GPS route, the race on now (standings, our
-// clock, end it) and the ghost mode. Lua side: lua/ge/extensions/beamrace.lua (M.ui; hooks BeamRaceState / BeamRaceClock).
+// BeamRace UI app: clock and Start for the selected route, the race's standings; own pages for the route list and for
+// saving the GPS route. Lua side: lua/ge/extensions/beamrace.lua (M.ui; hooks BeamRaceState / BeamRaceClock).
 angular.module('beamng.apps')
 .directive('beamRace', [function () {
-  var BTN = 'background:rgba(255,255,255,0.12);color:#eee;border:0;border-radius:3px;padding:2px 8px;margin-left:4px;cursor:pointer;'
-  var RED = 'background:rgba(200,60,60,0.7);color:#fff;border:0;border-radius:3px;padding:2px 8px;margin-left:4px;cursor:pointer;'
+  var CSS =
+    '.br-app{width:100%;height:100%;box-sizing:border-box;display:flex;flex-direction:column;gap:6px;padding:10px;border-radius:10px;background:rgba(18,20,24,.82);color:#fff;font-family:"Noto Sans",sans-serif;overflow:hidden}' +
+    '.br-app .br-page{display:flex;flex-direction:column;gap:6px;height:100%;min-height:0}' +
+    '.br-app .br-head{display:flex;justify-content:space-between;align-items:center;gap:10px}' +
+    '.br-app a{font-size:13px;color:#ff9a4d;cursor:pointer;padding:2px 0}' +
+    '.br-app a:hover{text-decoration:underline}' +
+    '.br-app .br-status{font-size:11px;letter-spacing:.08em;text-transform:uppercase;text-align:center;opacity:.6}' +
+    '.br-app .br-time{font-size:40px;line-height:1.1;font-weight:700;text-align:center;font-variant-numeric:tabular-nums}' +
+    '.br-app .br-times{display:flex;justify-content:space-around;font-size:13px;font-variant-numeric:tabular-nums}' +
+    '.br-app .br-times span{opacity:.55;margin-right:5px}' +
+    '.br-app .br-record b{color:#ffc53d}' +
+    '.br-app .br-list{flex:1;min-height:0;overflow-y:auto}' +
+    '.br-app .br-standing{display:flex;gap:8px;font-size:13px;font-variant-numeric:tabular-nums;padding:1px 4px}' +
+    '.br-app .br-buttons{display:flex;gap:6px}' +
+    '.br-app .br-row{display:flex;gap:6px;margin-bottom:6px}' +
+    '.br-app button{all:unset;box-sizing:border-box;flex:1;min-width:0;min-height:44px;padding:4px 10px;border-radius:8px;text-align:center;font-size:14px;font-weight:600;cursor:pointer;background:rgba(255,255,255,.12)}' +
+    '.br-app button:hover{background:rgba(255,255,255,.24)}' +
+    '.br-app button:active{transform:translateY(1px)}' +
+    '.br-app button[disabled]{opacity:.4;cursor:default}' +
+    '.br-app button.br-go{flex:2.4;background:#ff6600;font-size:18px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}' +
+    '.br-app button.br-go:hover{background:#ff8432}' +
+    '.br-app button.br-red{background:rgba(200,60,60,.75)}' +
+    '.br-app button.br-name{display:flex;justify-content:space-between;align-items:center;gap:8px;text-align:left}' +
+    '.br-app button.br-picked{box-shadow:inset 0 0 0 2px #ff6600}' +
+    '.br-app button.br-del{flex:none;min-width:44px}' +
+    '.br-app small{opacity:.6;font-weight:400;white-space:nowrap}' +
+    '.br-app input{all:unset;box-sizing:border-box;width:100%;min-height:44px;padding:8px 10px;border-radius:8px;background:rgba(255,255,255,.12);font-size:16px;cursor:text}'
   return {
+    restrict: 'E',
+    replace: true,
     template:
-      '<div class="bngApp" style="width:100%;height:100%;overflow-y:auto;padding:6px 8px;box-sizing:border-box;font-size:13px;color:#eee;background:rgba(10,12,16,0.75);">' +
-        '<div style="display:flex;align-items:center;margin-bottom:6px;">' +
-          '<b style="flex:1;font-size:15px;">BeamRace</b>' +
-          '<button style="' + BTN + '" ng-click="ui(\'ghost\')" title="ghost: the record run\'s real car, a box, or none">ghost: {{ s.mode }}</button>' +
-        '</div>' +
-
-        '<div ng-if="s.race" style="background:rgba(60,140,255,0.15);border-radius:4px;padding:5px 6px;margin-bottom:8px;">' +
-          '<div style="display:flex;align-items:center;">' +
-            '<span style="flex:1;"><b>{{ s.race.name }}</b> <span style="opacity:.6;">by {{ s.race.by }}</span></span>' +
-            '<button style="' + RED + '" ng-click="ui(\'stop\')">End race</button>' +
+      '<div class="br-app"><style>' + CSS + '</style>' +
+        '<div class="br-page" ng-if="view === \'main\'">' +
+          '<div class="br-head"><a ng-click="open(\'save\')">Save route</a><span style="flex:1"></span>' +
+            '<a ng-click="ui(\'ghost\')" title="the record run\'s real car, a box, or none">Ghost: {{ s.mode }}</a>' +
+            '<a ng-click="open(\'routes\')">Routes</a></div>' +
+          '<div class="br-status">{{ status() }}</div>' +
+          '<div class="br-time">{{ fmt(s.state === \'running\' ? c.t : s.finished || 0) }}</div>' +
+          '<div class="br-times"><div><span>Last</span><b>{{ fmt(s.last) }}</b></div>' +
+            '<div class="br-record"><span>Record</span><b>{{ fmt(picked().best.t) }} {{ picked().best.by }}</b></div></div>' +
+          '<div class="br-list">' +
+            '<div class="br-standing" ng-repeat="e in s.race.standings" ng-style="e.name == s.me && {color:\'#8cf\'}">' +
+              '<span>{{ $index + 1 }}.</span><span style="flex:1">{{ e.name }}</span>' +
+              '<span ng-if="e.best != null">{{ fmt(e.best) }}</span>' +
+              '<span ng-if="e.best == null && e.run">CP {{ e.cp }}/{{ s.race.cps + 1 }} {{ fmt(e.t) }}</span>' +
+              '<span ng-if="e.best == null && !e.run" style="opacity:.5">-</span>' +
+            '</div>' +
           '</div>' +
-          '<div style="font-size:20px;font-family:monospace;margin:4px 0;">{{ fmt(c.t) }} ' +
-            '<span style="font-size:12px;opacity:.75;">{{ status() }}</span></div>' +
-          '<div ng-repeat="e in s.race.standings" style="display:flex;font-family:monospace;" ng-style="e.name == s.me && {color:\'#8cf\'}">' +
-            '<span style="width:22px;">{{ $index + 1 }}.</span><span style="flex:1;">{{ e.name }}</span>' +
-            '<span ng-if="e.best != null">{{ fmt(e.best) }}</span>' +
-            '<span ng-if="e.best == null && e.run">CP {{ e.cp }}/{{ s.race.cps + 1 }} {{ fmt(e.t) }}</span>' +
-            '<span ng-if="e.best == null && !e.run" style="opacity:.5;">-</span>' +
+          '<div class="br-buttons">' +
+            '<button ng-if="s.selected" ng-click="ui(\'teleport\', s.selected)" ng-disabled="held()" title="to the spawn point, facing the start line">Teleport</button>' +
+            '<button class="br-red" ng-if="s.race" ng-click="ui(\'stop\')">End race</button>' +
+            '<button class="br-go" ng-if="s.selected && !picked().old" ng-click="ui(\'start\', s.selected)" title="everyone lines up; a race on starts anew">START {{ s.selected }}</button>' +
+            '<button class="br-go" ng-if="!s.selected || picked().old" ng-click="open(\'routes\')">Pick a route</button>' +
           '</div>' +
-          '<div ng-if="!s.race.standings.length" style="opacity:.6;">nobody has left the start yet</div>' +
         '</div>' +
 
-        '<div ng-repeat="r in s.routes" style="display:flex;align-items:center;padding:2px 0;border-bottom:1px solid rgba(255,255,255,0.07);">' +
-          '<span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="{{ r.cps }} checkpoints, by {{ r.by }}">' +
-            '<b>{{ r.name }}</b> <span style="opacity:.6;">{{ r.dist ? (r.dist / 1000).toFixed(1) + \' km\' : \'\' }}</span><br>' +
-            '<span ng-if="!r.old" style="font-family:monospace;opacity:.85;">{{ r.best ? fmt(r.best.t) + \' \' + r.best.by : \'no time yet\' }}</span>' +
-            '<span ng-if="r.old" style="opacity:.6;">old: save it again (spawn point + start line)</span>' +
-          '</span>' +
-          '<button style="' + BTN + '" ng-click="ui(\'teleport\', r.name)" ng-disabled="r.old" title="to the spawn point, facing the start line">Teleport</button>' +
-          '<button style="' + BTN + '" ng-click="ui(\'start\', r.name)" ng-disabled="r.old" title="everyone lines up; a race on starts anew">Start</button>' +
-          '<button style="' + RED + '" ng-click="del(r.name)">{{ sure == r.name ? \'Sure?\' : \'Delete\' }}</button>' +
+        '<div class="br-page" ng-if="view === \'routes\'">' +
+          '<div class="br-status">Routes</div>' +
+          '<div class="br-list">' +
+            '<div class="br-status" ng-if="!s.routes.length">no routes yet</div>' +
+            '<div class="br-row" ng-repeat="r in s.routes">' +
+              '<button class="br-name" ng-class="{\'br-picked\': r.name === s.selected}" ng-click="pick(r.name)" ng-disabled="r.old" title="{{ r.cps }} checkpoints, by {{ r.by }}">' +
+                '<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">{{ r.name }}</span>' +
+                '<small ng-if="!r.old">{{ r.dist ? (r.dist / 1000).toFixed(1) + \' km · \' : \'\' }}{{ r.best ? fmt(r.best.t) + \' \' + r.best.by : \'no time yet\' }}</small>' +
+                '<small ng-if="r.old">old: save it again</small>' +
+              '</button>' +
+              '<button class="br-del" ng-class="{\'br-red\': sure === r.name}" ng-click="del(r.name)">{{ sure === r.name ? \'Delete?\' : \'✕\' }}</button>' +
+            '</div>' +
+          '</div>' +
+          '<div class="br-buttons"><button ng-click="open(\'main\')">Back</button></div>' +
         '</div>' +
-        '<div ng-if="!s.routes.length" style="opacity:.6;">no routes yet</div>' +
 
-        '<div style="margin-top:8px;opacity:.75;font-size:12px;">Plan the route on the BeamNG.Earth map: stop 1 = spawn point, stop 2 = start line, more stops = checkpoints, destination = finish. Save it before driving there:</div>' +
-        '<div style="display:flex;margin-top:3px;">' +
-          '<input style="flex:1;min-width:0;background:rgba(255,255,255,0.1);color:#fff;border:0;border-radius:3px;padding:2px 6px;" ' +
-            'placeholder="name (letters, digits, - _)" maxlength="24" ng-model="f.name" ng-change="clean()">' +
-          '<button style="' + BTN + '" ng-click="saveRoute()" ng-disabled="!f.name">Save GPS route</button>' +
+        '<div class="br-page" ng-if="view === \'save\'">' +
+          '<div class="br-status">Save GPS route</div>' +
+          '<input type="text" maxlength="24" placeholder="name (letters, digits, - _)" ng-model="f.name" ng-change="clean()" ng-focus="typing(true)" ng-blur="typing(false)" ng-keydown="key($event)">' +
+          '<div class="br-list" style="font-size:12px;opacity:.7">Plan it on the BeamNG.Earth map first: stop 1 = spawn point, stop 2 = start line, more stops = checkpoints, destination = finish. Save before driving there.</div>' +
+          '<div class="br-status" ng-if="sure">A route of that name exists: its times are lost</div>' +
+          '<div class="br-buttons"><button ng-click="open(\'main\')">Cancel</button>' +
+            '<button class="br-go" ng-click="save()" ng-disabled="!f.name">{{ sure ? \'Overwrite\' : \'Save\' }}</button></div>' +
         '</div>' +
       '</div>',
-    replace: true,
     link: function (scope) {
       'use strict'
       scope.s = { routes: [], race: null, mode: 'car', me: '', state: 'idle' }
-      scope.c = { t: 0, cp: 0, n: 0, state: 'idle' }
+      scope.c = { t: 0, cp: 0, n: 0 }
       scope.f = { name: '' }
+      scope.view = 'main'
       scope.sure = null
 
       function lua (cmd, arg) {
@@ -60,29 +96,54 @@ angular.module('beamng.apps')
           bngApi.serializeToLua(arg || '') + ') end')
       }
       scope.ui = lua
+      // (while typing, the keys must not drive the car)
+      scope.typing = function (on) { bngApi.engineLua('setCEFTyping(' + !!on + ')') }
+      scope.open = function (view) {
+        scope.view = view
+        scope.sure = null
+        if (view !== 'save') scope.typing(false)
+      }
       scope.fmt = function (s) {
-        s = s || 0
+        if (typeof s !== 'number') return '–'
         var m = Math.floor(s / 60), r = (s % 60).toFixed(3)
         return m + ':' + (r < 10 ? '0' : '') + r
       }
+      function named (name) { return scope.s.routes.filter(function (r) { return r.name === name })[0] }
+      scope.picked = function () {
+        var r = named(scope.s.selected) || {}
+        r.best = r.best || {}
+        return r
+      }
+      scope.held = function () { return scope.s.state === 'loading' || scope.s.state === 'countdown' }
       scope.status = function () {
-        var st = scope.c.state || scope.s.state
-        if (st === 'running') return 'CP ' + scope.c.cp + '/' + scope.c.n
-        if (st === 'loading') return 'lining up: waiting for everyone'
-        if (st === 'countdown') return 'get ready'
-        if (st === 'done') return 'finished, or wait for the next Start'
-        return ''
+        var s = scope.s
+        if (s.state === 'loading') return 'Waiting for everyone to load'
+        if (s.state === 'countdown') return 'Get ready'
+        if (s.state === 'running') return 'CP ' + scope.c.cp + ' / ' + scope.c.n
+        if (s.state === 'done') return 'Finished'
+        if (s.race) return 'Race on ' + s.race.name + ': you are in at the next start'
+        return s.selected ? 'Ready' : 'No route picked'
       }
-      scope.clean = function () { scope.f.name = (scope.f.name || '').toLowerCase().replace(/[^a-z0-9_-]/g, '') }
-      scope.saveRoute = function () {
-        if (!scope.f.name) return
-        lua('save', scope.f.name)
-        scope.f.name = ''
-      }
+      scope.pick = function (name) { lua('select', name); scope.open('main') }
       scope.del = function (name) {
         if (scope.sure !== name) { scope.sure = name; return }
         scope.sure = null
         lua('delete', name)
+      }
+      scope.clean = function () {
+        scope.sure = null
+        scope.f.name = (scope.f.name || '').toLowerCase().replace(/[^a-z0-9_-]/g, '')
+      }
+      scope.save = function () {
+        if (!scope.f.name) return
+        if (!scope.sure && named(scope.f.name)) { scope.sure = scope.f.name; return }
+        lua('save', scope.f.name)
+        scope.f.name = ''
+        scope.open('main')
+      }
+      scope.key = function (e) {
+        if (e.which === 13) scope.save()
+        if (e.which === 27) scope.open('main')
       }
 
       scope.$on('BeamRaceState', function (event, data) {
@@ -92,7 +153,6 @@ angular.module('beamng.apps')
           data.routes = Array.isArray(data.routes) ? data.routes : []
           if (data.race && !Array.isArray(data.race.standings)) data.race.standings = []
           scope.s = data
-          if (data.state !== 'running') scope.c = { t: 0, cp: 0, n: 0, state: data.state }
         })
       })
       scope.$on('BeamRaceClock', function (event, data) {
@@ -100,7 +160,7 @@ angular.module('beamng.apps')
       })
       lua('refresh')
       var again = setInterval(function () { lua('refresh') }, 5000)   // (after a Lua reload; the server's state too)
-      scope.$on('$destroy', function () { clearInterval(again) })
+      scope.$on('$destroy', function () { clearInterval(again); scope.typing(false) })
     }
   }
 }]);

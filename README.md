@@ -47,9 +47,10 @@ manager afterwards.
 Shared routes, one race at a time for everyone, one scoreboard and the best run's ghost, for BeamNG.Earth on your
 BeamMP server.
 
-**UI app:** Escape → UI apps → add **BeamRace** (category BeamNG.Earth). It lists the routes with their best time
-(**Teleport** to its spawn point, **Start**, **Delete**: click twice), saves the GPS route under a name, and during a race shows your clock, the
-standings and **End race**. The ghost button cycles **car → box → off**.
+**UI app:** Escape → UI apps → add **BeamRace** (category BeamNG.Earth). Pick a route under **Routes**; the big **Start** button
+and **Teleport** (to its spawn point) mean that one, and someone's start moves everyone to theirs. The main view shows
+your clock, last time and the record, and during a race the standings and **End race**. **Save route** saves the GPS
+route; routes are deleted in the list (click twice). The ghost button cycles **car → box → off**.
 
 Or in chat:
 

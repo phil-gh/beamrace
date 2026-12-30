@@ -42,6 +42,8 @@ local ghost, ghostIn = nil, nil   -- ghost: { by, t, splits, s = { { lat, lon, a
 local ghostMode = 'car'
 local registered = false
 local server = {}        -- the server's last brcState: { routes, race }
+local selected = nil     -- the route the app's Start button means: ours, till someone's start moves everyone to theirs
+local lasts, finished = {}, nil   -- our last time per route { rev, t }; this start's finish time
 local clock = 0          -- s of sim time (the ghost car's packet clock)
 local banner = nil       -- the big text mid screen: { text, left (s), scale, diff (s to the ghost), by }
 -- real-car recording: BeamMP's latest position packet of our car, our inputs, the run's samples
@@ -123,8 +125,14 @@ local function pushUi()
   local gh = g('guihooks')
   if not gh then return end
   local cfg = g('MPConfig')
+  local last
+  for _, r in ipairs(server.routes or {}) do
+    local l = r.name == selected and lasts[selected]
+    if l and l.rev == r.rev then last = l.t end
+  end
   gh.trigger('BeamRaceState', { routes = server.routes or {}, race = server.race, mode = ghostMode,
-    me = cfg and cfg.getNickname and cfg.getNickname() or '', state = state, route = route and route.name })
+    me = cfg and cfg.getNickname and cfg.getNickname() or '', state = state, route = route and route.name,
+    selected = selected, last = last, finished = finished })
 end
 local function pushClock()
   local gh = g('guihooks')
@@ -133,11 +141,14 @@ local function pushClock()
   end
 end
 
--- the app's buttons: refresh, ghost (cycle car / box / off), teleport NAME, save NAME, start NAME, delete NAME, stop
+-- the app's buttons: refresh, select NAME, ghost (cycle car / box / off), teleport NAME, save NAME, start NAME, delete NAME, stop
 function M.ui(cmd, arg)
   if cmd == 'refresh' then
     pushUi()
     send('brcCmd', { c = 'state' })
+  elseif cmd == 'select' then
+    selected = arg
+    pushUi()
   elseif cmd == 'ghost' then
     ghostMode = MODES[ghostMode]
     pushUi()
@@ -466,6 +477,7 @@ local function onSave(name)            -- a route from the GPS's stops (STOPS)
   pts[#pts + 1] = { gp.lat, gp.lon }
   if #pts < 3 then return msg('BeamRace: a route needs 3 stops at least: ' .. STOPS, 10) end
   local r = a.gpsRoute and a.gpsRoute()
+  selected = name
   send('brcRoute', { name = name, points = pts, dist = not gp.queue and r and r.dist or nil })
 end
 
@@ -475,6 +487,7 @@ local function onLoad(data)
   carDespawn()
   route, state, ghost, ghostIn, face, faceT = d, 'loading', nil, nil, nil, nil
   grid = { wait = 0, settled = 0, hold = 0 }
+  selected, finished = d.name, nil
   local pts = d.points
   -- (the finish line across the way from the last stop before it, till the GPS's planned road says better: tuneFinish)
   d.gStart, d.gFin, tuneT = gate(pts[2], pts[1]), gate(pts[#pts], pts[#pts - 1]), 0
@@ -532,7 +545,13 @@ end
 
 local function onState(data)
   local d = jsonDecode(data)
-  if type(d) == 'table' then server = d pushUi() end
+  if type(d) ~= 'table' then return end
+  server = d
+  selected = selected or (d.race and d.race.name)      -- (joined while a race is on)
+  local there = false
+  for _, r in ipairs(d.routes or {}) do there = there or r.name == selected end
+  if not there then selected = nil end                 -- (deleted, by anyone)
+  pushUi()
 end
 
 local function register()
@@ -577,7 +596,7 @@ local function finish()
   end
   flash('Finish! ' .. fmt(t), 4, 4, vsGhost(#splits, t))
   sound('Missions>Checkpoint')
-  state = 'done'
+  state, finished, lasts[route.name] = 'done', t, { rev = route.rev, t = t }
   local a = api()
   if a then a.gpsClear() end     -- (the route again would only have the GPS ask for a U-turn)
   pushUi()

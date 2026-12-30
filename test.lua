@@ -244,6 +244,7 @@ check(friend.teleported, 'a far player is teleported by BeamNG.Earth first')
 check(alice.gpsSet and #alice.gpsSet == 3 and alice.gpsSet[1].name == 'Start' and alice.gpsSet[2].name == 'CP 1'
   and alice.gpsSet[3].name == 'Finish', 'GPS set from the start line on')
 check(uiState(friend).race and uiState(friend).race.name == 'loop-1', 'the race in Friend\'s UI app')
+check(uiState(friend).selected == 'loop-1', 'a start selects its route for everyone')
 frames({ alice }, 4)
 check(alice.frozen and uiState(alice).state == 'loading', 'held, waiting for Friend')
 check(shown(alice, '^Loading') and alice.banners[#alice.banners] == 'Waiting for the others ...',
@@ -286,11 +287,14 @@ check(g.car and g.car.v.jbm == 'pickup' and #g.car.p > 16000 and #g.car.i > 10,
   string.format('car ghost stored (%d bytes of samples, %d input changes)', g.car and #g.car.p or 0, g.car and #g.car.i or 0))
 local st = uiState(friend).race.standings
 check(st[1] and st[1].name == 'Alice' and st[1].best > 250, 'standings: Alice finished')
+check(uiState(alice).last and uiState(alice).finished == uiState(alice).last and not uiState(friend).last,
+  'the last time is our own')
 
 -- a player who joins during the race waits for the next start
 local late = newClient(2, 'Late', A[1], A[2])
 serverEvent('onPlayerJoin', 2)
 check(not late.gpsSet and uiState(late).race and last(late):find('next start'), 'a late joiner is in at the next start')
+check(uiState(late).selected == 'loop-1', 'a late joiner has the race\'s route selected')
 clients[2] = nil
 
 -- Start again (anyone, any time): Friend gets Alice's ghost; no ghost car among the cars on the grid
