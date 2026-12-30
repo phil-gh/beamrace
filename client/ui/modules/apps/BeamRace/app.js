@@ -117,10 +117,9 @@ angular.module('beamng.apps')
         return m + ':' + (r < 10 ? '0' : '') + r
       }
       function named (name) { return scope.s.routes.filter(function (r) { return r.name === name })[0] }
-      scope.picked = function () {
+      scope.picked = function () {      // (a copy: writing best into the route itself showed '– undefined' in Routes)
         var r = named(scope.s.selected) || {}
-        r.best = r.best || {}
-        return r
+        return { old: r.old, best: r.best || {} }
       }
       scope.held = function () { return scope.s.state === 'loading' || scope.s.state === 'countdown' }
       scope.status = function () {
