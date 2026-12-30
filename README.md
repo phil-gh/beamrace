@@ -63,8 +63,9 @@ Or in chat:
 | `/race list`, `/race top NAME` | the routes; a route's scoreboard |
 | `/race ghost`, `/race delete NAME` | ghost car / box / off; delete a route |
 
-- Only one race runs at a time. **Start** (anyone, any time) lines everyone up anew, in a new random order, and
-  discards the runs under way; it may be another route. A player who joins during a race is in at the next start.
+- Only one race runs at a time. **Start** (anyone) lines everyone up anew, in a new random order, and discards the
+  runs under way; it may be another route. It is refused while someone else's run has been going for more than
+  20 s (`/race stop` still ends the race for everyone). A player who joins during a race is in at the next start.
 - One run per player and start; the standings show the finishers, then players still driving (by checkpoint).
 - The start: you are teleported behind the start line (the first car 5 m, then every 8 m, in a straight line towards
   the spawn point: with a bend there the rear cars stand off the road), your car is repaired and held. The countdown

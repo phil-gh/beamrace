@@ -297,7 +297,7 @@ check(not late.gpsSet and uiState(late).race and last(late):find('next start'), 
 check(uiState(late).selected == 'loop-1', 'a late joiner has the race\'s route selected')
 clients[2] = nil
 
--- Start again (anyone, any time): Friend gets Alice's ghost; no ghost car among the cars on the grid
+-- Start again (anyone, nobody else far into a run): Friend gets Alice's ghost; no ghost car among the cars on the grid
 local vehs = #friend.veh
 friend:say('/race loop-1')
 check(#uiState(alice).race.standings == 0 and uiState(alice).state == 'loading', 'a new start resets the race')
@@ -330,7 +330,7 @@ launch({ alice, friend })
 friend:drive({ { friend.lat, friend.lon }, A, B, A, { A[1] - 0.0002, A[2] } }, 19)
 check(last(alice):find('%+%d%.%d+ on their best'), 'slower run: ' .. last(alice))
 
--- another route may be started any time: it replaces the race on
+-- another route may be started: it replaces the race on
 alice.gpsState = gpsStops({ { B[1] + 0.0002, B[2] }, B, A })
 alice:say('/race save ab-1')
 alice:say('/race ab-1')
@@ -422,6 +422,13 @@ check(lastMsg(alice):find('cancelled'), 'teleport cancels the run')
 for _, e in ipairs(uiState(friend).race.standings) do
   if e.name == 'Alice' then check(e.run == false, 'and it shows as not running') end
 end
+
+-- a start does not throw away another player's run under way (a short one is fine: the restarts above)
+later = later + 25
+alice:say('/race loop-1')
+check(last(alice):find('Friend is still driving'), 'no start over a run under way: ' .. last(alice))
+check(running(friend), 'Friend drives on')
+friend.M.onBeamNGEarthTeleported({})                -- (Friend gives up: starting is fine again)
 
 -- stop while held lets the car go
 alice.M.ui('start', 'loop-1')

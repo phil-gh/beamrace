@@ -9,6 +9,7 @@ local MAX_POINTS = 11            -- BeamNG.Earth's GPS takes 11 stops at most
 local R = 25                     -- m: the client's checkpoint radius
 local SPAWN_MAX = 200            -- m: the spawn point at most this far from the start line
 local LOAD_MAX = 30              -- s: the countdown starts then, ready or not
+local RUN_KEEP = 20              -- s: a run going longer is not thrown away by someone else's start
 local TIMING = 2                 -- times are from a standing start at GO (older ones ran from the start line: dropped)
 -- a route's points: spawn point, start line, checkpoints..., finish line (v = 2; a route saved before has no spawn
 -- point and is not raced: save it again)
@@ -203,8 +204,14 @@ local function command(pid, cmd, arg)
       broadcast()
     elseif r.v ~= 2 then
       say(pid, name .. ' was saved before spawn points: save it again')
-    else                                             -- (a race on or not: a new start, whoever asks)
-      lineUp(name, r, MP.GetPlayerName(pid))
+    else                                             -- (a race on or not: a new start, whoever asks ...)
+      local me = MP.GetPlayerName(pid)
+      for who, e in pairs(active and active.runs or {}) do   -- (... unless it would throw away another's run)
+        if e.run and who ~= me and os.time() - (e.since or 0) > RUN_KEEP then
+          return say(pid, who .. ' is still driving: wait for their finish (or /race stop ends the race for everyone)')
+        end
+      end
+      lineUp(name, r, me)
       say(-1, active.by .. ' started a race on ' .. name .. ' for everyone')
       broadcast()
       checkGo()
@@ -255,6 +262,7 @@ local function onProgress(pid, d)
   local e = active.runs[who] or {}
   active.runs[who] = e
   e.cp, e.t, e.run = math.max(d.cp, 0), d.cp < 0 and 0 or d.t, d.cp >= 0
+  if d.cp == 0 then e.since = os.time() end
   broadcast()
 end
 
@@ -329,6 +337,8 @@ end
 function BR_onReady(pid, data) up[pid] = true guard(onReady, pid, data) end
 function BR_onTick() checkGo() end
 function BR_onLeave(pid)
+  local e = active and active.runs[MP.GetPlayerName(pid)]
+  if e then e.run = false end                        -- (gone: no longer a run in the way of a start)
   pending[pid], up[pid] = nil, nil
   if active and active.waiting then active.waiting[pid] = nil checkGo() end
 end
