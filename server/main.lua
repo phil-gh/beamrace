@@ -254,9 +254,10 @@ local function onRoute(pid, d)
   broadcast()
 end
 
--- a player's run in the race on: left the start (cp 0), passed checkpoint cp, or gave up (cp -1)
+-- a player's run in the race on: left the start (cp 0), passed checkpoint cp, or gave up (cp -1); only from this
+-- start (id): one still on its way from the start before must not land in the new standings
 local function onProgress(pid, d)
-  if not (active and d and d.route == active.name and d.rev == active.rev and num(d.cp, -1, MAX_POINTS)
+  if not (active and d and d.id == active.id and d.route == active.name and d.rev == active.rev and num(d.cp, -1, MAX_POINTS)
           and num(d.t, 0, 86400)) then return end
   local who = MP.GetPlayerName(pid)
   local e = active.runs[who] or {}
@@ -305,7 +306,7 @@ local function onResult(pid, d)
   end
   pending[pid] = nil
   save()
-  if active and active.name == d.route and active.rev == r.rev then
+  if active and active.id == d.id and active.name == d.route and active.rev == r.rev then   -- (the time counts anyway)
     local e = active.runs[who] or {}
     active.runs[who] = e
     e.cp, e.t, e.run, e.best = #r.points - 2, d.t, false, math.min(e.best or d.t, d.t)

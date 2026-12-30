@@ -417,7 +417,7 @@ local function go()
   carS, carI, carLast, carBad, bucket = {}, { { 0, {} } }, nil, false, nil
   for k, v in pairs(inputs) do carI[1][2][k] = v end     -- (the inputs as they are: BeamMP sends only changes)
   carVeh = spawnInfo()
-  send('brcProgress', { route = route.name, rev = route.rev, cp = 0, t = 0 })
+  send('brcProgress', { route = route.name, rev = route.rev, id = route.id, cp = 0, t = 0 })
   pushUi()
   flash('GO!')
   sound('Missions>Checkpoint')
@@ -575,7 +575,7 @@ end
 
 -- the run ----------------------------------------------------------------------------------------------------------
 
-local function progress(cp, time) send('brcProgress', { route = route.name, rev = route.rev, cp = cp, t = time }) end
+local function progress(cp, time) send('brcProgress', { route = route.name, rev = route.rev, id = route.id, cp = cp, t = time }) end
 
 local function vsGhost(i, time)           -- s to the ghost at split i, and whose it is
   local s = ghost and ghost.splits and ghost.splits[i]
@@ -594,10 +594,10 @@ local function finish()
       id, n = tostring(os.time()) .. '-' .. tostring(math.random(1000000)), math.ceil(#data / CHUNK)
       for i = 1, n do send('brcGhost', { id = id, i = i, n = n, d = data:sub((i - 1) * CHUNK + 1, i * CHUNK) }) end
     end
-    send('brcResult', { route = route.name, rev = route.rev, t = t, splits = splits, ghost = id, n = n, dist = driven })
+    send('brcResult', { route = route.name, rev = route.rev, id = route.id, t = t, splits = splits, ghost = id, n = n, dist = driven })
     route.best = t
   else
-    send('brcResult', { route = route.name, rev = route.rev, t = t, splits = splits, n = 0, dist = driven })
+    send('brcResult', { route = route.name, rev = route.rev, id = route.id, t = t, splits = splits, n = 0, dist = driven })
   end
   flash('Finish! ' .. fmt(t), 4, 4, vsGhost(#splits, t))
   sound('Missions>Checkpoint')

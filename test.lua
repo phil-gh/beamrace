@@ -438,6 +438,13 @@ alice.M.ui('stop')
 check(not alice.frozen and uiState(alice).state == 'idle', 'race stopped on the grid: let go')
 alice.M.ui('start', 'loop-1')
 
+-- progress and a result from the start before (still on their way at a new start): times kept, standings untouched
+local rev = routes()['loop-1'].rev
+serverEvent('brcProgress', 0, enc({ route = 'loop-1', rev = rev, id = 0, cp = 1, t = 5 }))
+serverEvent('brcResult', 0, enc({ route = 'loop-1', rev = rev, id = 0, t = 999, splits = { 500, 999 } }))
+check(last(alice):find('Alice: loop%-1 in 16:39'), 'a late result still counts as a time')
+check(#uiState(friend).race.standings == 0, 'but not in the new start\'s standings')
+
 -- the data survives a server restart
 dofile(SRC .. '/server/main.lua')
 alice:say('/race list')
