@@ -17,3 +17,12 @@ Short record of the work so far (Dec 2026).
 7. **Repo prep:** paths made configurable, test players renamed, README / AGENTS.md / this file, git repo.
 8. **Windows:** `install.ps1` (zip with `/` paths), route names that are Windows device names refused, test harness
    runs under Git Bash, LF line endings enforced.
+9. **Grid start:** Start lines everyone up behind the start line in random order, holds the cars till 3-2-1-GO (after
+   everyone has loaded, 30 s at most); the clock runs from GO. Replaces stopping at the spawn point; old times dropped.
+10. **Dev mode:** `dev.ps1` links the mod into the game; the server plugin runs inside it (no BeamMP server), saved files
+    reload.
+11. **Mid-screen display:** loading, countdown, checkpoints and finish drawn large with imgui, with sounds, as in the
+    earlier single-player mod; GPS cleared at the finish.
+12. **UI app:** looks like the earlier single-player mod: big clock and buttons, own pages for routes and saving. The
+    selected route is each player's own; a start selects it for everyone.
+13. **App fades out while driving:** above 20 km/h, back below 15; the clock stays during a race.

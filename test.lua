@@ -45,6 +45,12 @@ MP = {
     for id, c in pairs(clients) do if pid == -1 or pid == id then c.chat[#c.chat + 1] = m end end
     chats[#chats + 1] = m
   end,
+  GetPlayers = function()
+    local t = {}
+    for id, c in pairs(clients) do t[id] = c.name end
+    return t
+  end,
+  CreateEventTimer = function() end,
   TriggerClientEvent = function(pid, e, data)
     for id, c in pairs(clients) do
       if (pid == -1 or pid == id) and c.handlers[e] then c.handlers[e](data) end
@@ -52,10 +58,12 @@ MP = {
   end,
 }
 local function serverEvent(e, ...) return _G[events[e]](...) end
+local realTime, later = os.time, 0                   -- (the server's 30 s, without waiting them)
+os.time = function() return realTime() + later end
 -- a route saved by the version before spawn points (no v): listed, not raced
 mkdirp('Resources/Server/BeamRace')
 local f = io.open('Resources/Server/BeamRace/data.json', 'w')
-f:write(enc({ routes = { old1 = { by = 'X', rev = 1, times = {}, points = { { 50.85, 7.22 }, { 50.86, 7.22 } } } } }))
+f:write(enc({ routes = { old1 = { by = 'X', rev = 1, times = { X = { t = 9 } }, best = { by = 'X', t = 9 }, points = { { 50.85, 7.22 }, { 50.86, 7.22 } } } } }))   -- (times from before the standing start: dropped)
 f:close()
 dofile(SRC .. '/server/main.lua')
 
@@ -66,7 +74,7 @@ local function newClient(pid, name, lat, lon)
   c.api = {
     version = function() return 1 end, ready = function() return true end, rebasing = function() return false end,
     pose = function() return { lat = c.lat, lon = c.lon, alt = 100, heading = c.hdg, speed = c.speed } end,
-    teleport = function(la, lo) c.lat, c.lon, c.speed = la, lo, 0 return true end,
+    teleport = function(la, lo) c.lat, c.lon, c.speed, c.teleported = la, lo, 0, true return true end,
     gps = function() return c.gpsState end,
     gpsRoute = function() return c.gpsState and { dist = 2000 } end,
     gpsSetRoute = function(pts)
@@ -84,6 +92,16 @@ local function newClient(pid, name, lat, lon)
   env._G = env
   env.beamngEarth_api = c.api
   env.ui_message = function(m) c.msgs[#c.msgs + 1] = m end
+  c.banners, c.sounds = {}, {}                -- the big text mid screen, as drawn
+  local function draw(s) if c.banners[#c.banners] ~= s then c.banners[#c.banners + 1] = s end end
+  env.ui_imgui = setmetatable({
+    GetMainViewport = function() return { Pos = { x = 0, y = 0 }, Size = { x = 1920, y = 1080 } } end,
+    ImVec2 = function() end, ImVec4 = function(r) return r end,
+    TextUnformatted = draw,
+    TextColored = function(red, s) draw((red == 1 and 'red ' or 'green ') .. s) end,
+  }, { __index = function(_, k) return k:find('^Cond') or k:find('^WindowFlags') and 0 or function() end end })
+  env.bit = { bor = function() return 0 end }
+  env.Engine = { Audio = { playOnce = function(_, s) c.sounds[#c.sounds + 1] = s end } }
   env.TriggerServerEvent = function(e, data) serverEvent(e, pid, data) end
   env.AddEventHandler = function(e, fn) c.handlers[e] = fn end
   env.debugDrawer = { drawSquarePrism = function() end,
@@ -109,9 +127,13 @@ local function newClient(pid, name, lat, lon)
   env.MPConfig = { getNickname = function() return name end }
   env.getPlayerVehicle = function()
     return { getID = function() return 1 end, getJBeamFilename = function() return 'pickup' end,
-      getPosition = function() return 'here' end }
+      getPosition = function() return 'here' end,
+      queueLuaCommand = function(_, s) c.frozen = s == 'controller.setFreeze(1)' end }
   end
-  env.spawn = { safeTeleport = function(veh, pos, rot, _, _, _, _, reset) c.tps[#c.tps + 1] = { pos, rot, reset } end }
+  env.spawn = { safeTeleport = function(veh, pos, rot, _, _, _, _, reset)
+    c.tps[#c.tps + 1] = { pos, rot, reset }
+    if type(pos) == 'table' then c.lat, c.lon, c.speed = pos[2] / 111000 + 50.85, pos[1] / 70000 + 7.22, 0 end
+  end }
   env.quatFromDir = function(d) return d end
   env.getObjectByID = function(id) return { setMeshAlpha = function(_, al, mesh) c.alpha = { id, al, mesh } end } end
   env.extensions = { core_vehicle_manager = { getVehicleData = function() return { config = { parts = { a = 'b' } } } end } }
@@ -187,79 +209,145 @@ check(last(alice):find('a name of'), 'a path is refused')
 alice:say('/race save COM1')
 check(last(alice):find('a name of'), 'a bad name is refused')
 
--- Alice starts a race: everyone gets it
-alice:say('/race loop-1')
-check(alice.gpsSet and #alice.gpsSet == 4 and alice.gpsSet[1].name == 'Spawn' and alice.gpsSet[2].name == 'Start'
-  and alice.gpsSet[3].name == 'CP 1' and alice.gpsSet[4].name == 'Finish', 'GPS set through the route')
-check(friend.gpsSet and #friend.gpsSet == 4, 'the race is Friend\'s too')
-check(uiState(friend).race and uiState(friend).race.name == 'loop-1', 'the race in Friend\'s UI app')
+-- times from before the standing start are dropped, the routes kept
+check(routes().old1 and not next(routes().old1.times) and not routes().old1.best, 'old times dropped, the route kept')
 
--- no running start: through the start line without stopping at the spawn point is not timed
-alice:drive({ { A[1] - 0.001, A[2] }, A, { A[1] + 0.0002, A[2] } }, 20)
-check(lastMsg(alice):find('not timed'), 'a running start is not timed')
-check(not uiState(friend).race.standings[1], 'and not in the standings')
+local function frames(list, seconds)
+  for _ = 1, math.floor(seconds * 30) do
+    for _, c in ipairs(list) do
+      if c.teleported then c.teleported = false c.M.onBeamNGEarthTeleported({}) end
+      local x, y = c.api.toGame(c.lat, c.lon)          -- (BeamMP sends positions standing still too)
+      c.env.positionGE.sendVehiclePosRot(enc({ pos = { x, y, 100 }, rot = { 0, 0, 0, 1 }, vel = { 0, 0, 0 },
+        rvel = { 0, 0, 0 }, tim = 0, ping = 0 }), 1)
+      c.M.onUpdate(1 / 30, 1 / 30)
+    end
+  end
+end
+local function launch(list)                          -- till GO, not a frame longer (the clock runs from there)
+  for _ = 1, 600 do
+    local all = true
+    for _, c in ipairs(list) do all = all and uiState(c).state == 'running' end
+    if all then return end
+    frames(list, 1 / 30)
+  end
+end
+local function running(c) return uiState(c).state == 'running' end
+local function shown(c, pattern)                     -- was that drawn mid screen?
+  for _, s in ipairs(c.banners) do if s:find(pattern) then return s end end
+end
+local function back(c) return (A[1] - c.lat) * 111000 end      -- m behind the start line
+
+-- Alice starts a race: everyone is lined up and held; the countdown once all have loaded
+friend.lat = A[1] + 0.01                                       -- (far off: BeamNG.Earth loads the start first)
+alice.M.ui('start', 'loop-1')
+check(friend.teleported, 'a far player is teleported by BeamNG.Earth first')
+check(alice.gpsSet and #alice.gpsSet == 3 and alice.gpsSet[1].name == 'Start' and alice.gpsSet[2].name == 'CP 1'
+  and alice.gpsSet[3].name == 'Finish', 'GPS set from the start line on')
+check(uiState(friend).race and uiState(friend).race.name == 'loop-1', 'the race in Friend\'s UI app')
+check(uiState(friend).selected == 'loop-1', 'a start selects its route for everyone')
+frames({ alice }, 4)
+check(alice.frozen and uiState(alice).state == 'loading', 'held, waiting for Friend')
+check(shown(alice, '^Loading') and alice.banners[#alice.banners] == 'Waiting for the others ...',
+  'mid screen: loading, then waiting for the others')
+frames({ alice, friend }, 4)
+check(uiState(alice).state == 'countdown' and uiState(friend).state == 'countdown' and alice.frozen and friend.frozen,
+  'all loaded: countdown, both held')
+launch({ alice, friend })
+check(running(alice) and running(friend) and not alice.frozen and not friend.frozen, 'GO: both let go')
+frames({ alice, friend }, 0.1)
+check(table.concat(alice.banners, '|'):find('3|2|1|GO!$') and #alice.sounds == 4, 'mid screen: 3 2 1 GO, with sounds')
+local b1, b2 = back(alice), back(friend)
+check(math.abs(math.min(b1, b2) - 5) < 0.05 and math.abs(math.max(b1, b2) - 13) < 0.05,
+  string.format('lined up 5 and 13 m behind the line: %.1f, %.1f', b1, b2))
+local tp = alice.tps[#alice.tps]
+check(math.abs(tp[2][1]) < 1e-6 and math.abs(tp[2][2] - 1) < 1e-6 and tp[3] == nil, 'facing the start line, reset')
 check((alice.labels.START or 0) > 0 and (alice.labels.FINISH or 0) > 0, 'start and finish lines drawn')
 
--- Alice teleports to the spawn point (the app's button): there, turned to face the start line (north)
-alice.M.ui('teleport', 'loop-1')
-check(math.abs(alice.lat - S[1]) < 1e-9 and math.abs(alice.lon - S[2]) < 1e-9, 'teleported to the spawn point')
-alice.M.onBeamNGEarthTeleported({})
-for _ = 1, 40 do alice.M.onUpdate(1 / 30, 1 / 30) end
-local tp = alice.tps[1]
-check(tp and math.abs(tp[2][1]) < 1e-6 and math.abs(tp[2][2] - 1) < 1e-6 and tp[3] == false,
-  'turned to face the start line, not reset')
-check(lastMsg(alice):find('ready'), 'ready at the spawn point: ' .. lastMsg(alice))
+-- the order is drawn anew each time
+local first = {}
+for _ = 1, 30 do
+  alice.M.ui('start', 'loop-1')
+  launch({ alice, friend })
+  first[back(alice) < back(friend) and 'alice' or 'friend'] = true
+end
+check(first.alice and first.friend, 'the grid order is random')
 
--- Alice drives it slowly (8 m/s): start line to finish line is 2000 m
-alice:drive({ S, A, B, A, { A[1] - 0.0002, A[2] } }, 8)
+-- Alice drives (8 m/s): the clock ran from GO
+alice.M.ui('start', 'loop-1')
+launch({ alice, friend })
+local expect = (2000 + back(alice)) / 8
+alice:drive({ { alice.lat, alice.lon }, A, B, A, { A[1] - 0.0002, A[2] } }, 8)
 local t1 = routes()['loop-1'].times.Alice
-check(t1 and math.abs(t1.t - 2000 / 8) < 0.5, string.format('Alice timed: %.2f s (~250)', t1 and t1.t or -1))
-check(last(friend):find('Alice: loop%-1 in 4:09%.%d+ %(new record!%)'), 'record announced to everyone: ' .. last(friend))
+check(t1 and math.abs(t1.t - expect) < 0.5, string.format('Alice timed from GO: %.2f s (~%.1f)', t1 and t1.t or -1, expect))
+check(last(friend):find('Alice: loop%-1 in 4:1%d%.%d+ %(new record!%)'), 'record announced to everyone: ' .. last(friend))
 local g = readJson('Resources/Server/BeamRace/ghosts/loop-1.json')
-check(math.abs(routes()['loop-1'].dist - 2000) < 5, string.format('route distance from the run: %.0f m (~2000)', routes()['loop-1'].dist))
+check(math.abs(routes()['loop-1'].dist - 2000) < 20, string.format('route distance from the run: %.0f m', routes()['loop-1'].dist))
 check(g and g.by == 'Alice' and #g.d > 1000, string.format('box ghost stored (%d bytes)', g and #g.d or 0))
 check(g.car and g.car.v.jbm == 'pickup' and #g.car.p > 16000 and #g.car.i > 10,
   string.format('car ghost stored (%d bytes of samples, %d input changes)', g.car and #g.car.p or 0, g.car and #g.car.i or 0))
 local st = uiState(friend).race.standings
-check(st[1] and st[1].name == 'Alice' and math.abs(st[1].best - 250) < 0.5, 'standings: Alice finished')
+check(st[1] and st[1].name == 'Alice' and st[1].best > 250, 'standings: Alice finished')
+check(uiState(alice).last and uiState(alice).finished == uiState(alice).last and not uiState(friend).last,
+  'the last time is our own')
 
--- another race may not start while this one is on
-alice.gpsState = gpsStops({ { B[1] + 0.0002, B[2] }, B, A })
-alice:say('/race save ab-1')
-alice:say('/race ab-1')
-check(last(alice):find('the race on loop%-1 is on'), 'one race at a time: ' .. last(alice))
+-- a player who joins during the race waits for the next start
+local late = newClient(2, 'Late', A[1], A[2])
+serverEvent('onPlayerJoin', 2)
+check(not late.gpsSet and uiState(late).race and last(late):find('next start'), 'a late joiner is in at the next start')
+check(uiState(late).selected == 'loop-1', 'a late joiner has the race\'s route selected')
+clients[2] = nil
 
--- Friend (re)joins the race and gets Alice's ghost, stops at the spawn point, drives faster (20 m/s)
+-- Start again (anyone, nobody else far into a run): Friend gets Alice's ghost; its car loads parked over the grid, hidden
+local vehs = #friend.veh
 friend:say('/race loop-1')
-friend:drive({ { A[1] + 0.001, A[2] }, { A[1] + 0.001, A[2] + 0.001 }, S }, 20)   -- (round the start line)
-friend:stop()
-check(#friend.veh == 1 and friend.fast[1] == 'obj:setGhostEnabled(true)' and not friend.labels['ghost Alice'],
-  'the ghost car waits at the start line, its ghost flag on, no box')
-check(friend.alpha and friend.alpha[1] == 99 and friend.alpha[2] == 0.5 and friend.alpha[3] == '', 'the ghost car half transparent')
-friend:drive({ S, A, B, A, { A[1] - 0.0002, A[2] } }, 20)
-local spawn = friend.veh[1] or ''
+check(#uiState(alice).race.standings == 0 and uiState(alice).state == 'loading', 'a new start resets the race')
+frames({ alice, friend }, 3)
+local function lastZ() return jsonDecode(friend.pos[#friend.pos]:match('^p:250%-0:(.*)$')).pos[3] end
+check(#friend.veh == vehs + 1 and friend.veh[#friend.veh]:find('^s:USER:ghost Alice:'), 'ghost car loading before GO')
+check(friend.alpha and friend.alpha[2] == 0, 'hidden while we are held')
+local parkedZ = lastZ()
+check(#friend.inp == 0, 'no inputs to it before GO')
+launch({ alice, friend })
+check(lastZ() < parkedZ - 40, 'down from its parking at GO')
+expect = (2000 + back(friend)) / 20
+friend.pos, friend.inp, friend.fast = {}, {}, {}
+friend:drive({ { friend.lat, friend.lon }, A, B, A, { A[1] - 0.0002, A[2] } }, 20)
+local spawn = ''
+for _, v in ipairs(friend.veh) do if v:sub(1, 1) == 's' then spawn = v end end
 check(spawn:find('^s:USER:ghost Alice:250%-0:{') and spawn:find('"jbm":"pickup"'), 'ghost car spawned as a virtual player')
+check(friend.fast[1] == 'obj:setGhostEnabled(true)', 'its ghost flag on')
+check(friend.alpha and friend.alpha[1] == 99 and friend.alpha[2] == 0.5 and friend.alpha[3] == '', 'the ghost car half transparent')
 check(friend.queueAtSpawn == false and friend.env.settings.getValue('enableSpawnQueue') == true,
   'spawned past BeamMP\'s spawn queue, the setting put back')
 check(#friend.pos > 100 and friend.pos[#friend.pos]:find('^p:250%-0:{'), #friend.pos .. ' position packets to it')
 check(#friend.inp > 5 and friend.inp[1]:find('^i:250%-0:{'), #friend.inp .. ' input packets to it')
-check(last(alice):find('Friend: loop%-1 in 1:39%.%d+ %(new record!%)'), 'Friend\'s record: ' .. last(alice))
-local cpMsg = false
-for _, m in ipairs(friend.msgs) do if m:find('CP 1/1 .*%(%-.*vs Alice%)') then cpMsg = true end end
-check(cpMsg, 'checkpoint split compared with the ghost')
+check(last(alice):find('Friend: loop%-1 in 1:4%d%.%d+ %(new record!%)'), 'Friend\'s record: ' .. last(alice))
+check(shown(friend, '^CP 1/1 ') and shown(friend, '^green %-.* s vs Alice'), 'checkpoint mid screen, green: ahead of the ghost')
+check(shown(friend, '^Finish! '), 'finish time mid screen')
+check(friend.gpsSet == nil, 'GPS cleared at the finish')
+for _, m in ipairs(friend.msgs) do assert(not m:find('^CP ') and not m:find('^Finish') and m ~= 'Go!', 'toast: ' .. m) end
 st = uiState(alice).race.standings
-check(st[1].name == 'Friend' and st[2].name == 'Alice', 'standings: Friend 1st, Alice 2nd')
+check(st[1].name == 'Friend', 'standings: Friend 1st')
 
--- another lap: back to the spawn point and stop first, slower than Friend's best
-friend:drive({ { A[1] - 0.0002, A[2] }, S }, 10)
-friend:stop()
-friend:drive({ S, A, B, A, { A[1] - 0.0002, A[2] } }, 19)
-check(last(alice):find('%+%d%.%d+ on their best'), 'slower lap: ' .. last(alice))
+-- another run, slower than Friend's best
+friend:say('/race loop-1')
+launch({ alice, friend })
+friend:drive({ { friend.lat, friend.lon }, A, B, A, { A[1] - 0.0002, A[2] } }, 19)
+check(last(alice):find('%+%d%.%d+ on their best'), 'slower run: ' .. last(alice))
+
+-- another route may be started: it replaces the race on
+alice.gpsState = gpsStops({ { B[1] + 0.0002, B[2] }, B, A })
+alice:say('/race save ab-1')
+alice:say('/race ab-1')
+check(uiState(friend).race.name == 'ab-1', 'another route started over the race on')
+alice:say('/race loop-1')
+launch({ alice, friend })
+frames({ alice, friend }, 2)
 
 -- the same scoreboard for everyone
 alice:say('/race top loop-1')
 local n = #alice.chat
-check(alice.chat[n - 1]:find('^%[race%] 1%. 1:39.* Friend$') and alice.chat[n]:find('^%[race%] 2%. 4:09.* Alice$'), 'scoreboard: Friend 1st, Alice 2nd')
+check(alice.chat[n - 1]:find('^%[race%] 1%. 1:4.* Friend$') and alice.chat[n]:find('^%[race%] 2%. 4:1.* Alice$'), 'scoreboard: Friend 1st, Alice 2nd')
 
 -- anyone ends the race: everyone's GPS cleared, the ghost car removed
 friend:say('/race stop')
@@ -287,30 +375,139 @@ serverEvent('brcCmd', 0, 'not json')
 local best = routes()['loop-1'].best
 check(best.by == 'Friend' and #chats == before + 1 and not next(routes().old1.times), 'bad results change nothing')
 
--- a race started while we stand on its start line: the box until we are clear of the ghost car's place
+-- the UI app's teleport: to the spawn point, turned to face the start line
+alice.M.ui('teleport', 'loop-1')
+check(math.abs(alice.lat - S[1]) < 1e-9 and math.abs(alice.lon - S[2]) < 1e-9, 'teleported to the spawn point')
+frames({ alice }, 1.5)
+check(alice.tps[#alice.tps][3] == false, 'turned to face the start line, not reset')
+
+-- a start waits only for players whose client mod is up: not for one still joining, nor for one without a car
+clients[3] = { name = 'Joining', handlers = {}, chat = {} }      -- (connected, the mod not yet running)
+local carOf = friend.env.getPlayerVehicle
+friend.env.getPlayerVehicle = function() end                     -- (spectating)
 alice.M.ui('start', 'loop-1')
+frames({ alice, friend }, 4)
+check(uiState(alice).state == 'countdown', 'no wait for a joining player or one without a car')
+clients[3], friend.env.getPlayerVehicle = nil, carOf
+launch({ alice, friend })
+
+-- a teleport that never says it is done (BeamNG.Earth fires the event only on a world-ready change): the server's
+-- go releases that player all the same
+friend.lat = A[1] + 0.01
+alice.M.ui('start', 'loop-1')
+friend.teleported = false
+frames({ alice, friend }, 4)
+check(uiState(friend).state == 'loading', 'teleport unconfirmed: still loading')
+later = later + 31
+serverEvent('brcTick')
+frames({ alice, friend }, 3.5)
+check(running(friend), 'the server\'s go releases a player whose teleport never finished')
+
+-- a player who never reports: the countdown after 30 s
+alice.M.ui('start', 'loop-1')
+frames({ alice }, 4)
+check(uiState(alice).state == 'loading', 'waiting for Friend')
+later = later + 31
+serverEvent('brcTick')
+frames({ alice }, 0.1)
+check(uiState(alice).state == 'countdown', '30 s over: countdown without them')
+friend.labels = {}
 local spawns = #friend.veh
-friend.labels, friend.lat, friend.lon = {}, A[1] + 5 / 111000, A[2]
-for _ = 1, 30 do friend.M.onUpdate(1 / 30, 1 / 30) end
-check(#friend.veh == spawns and (friend.labels['ghost Friend'] or 0) > 0, 'no ghost car spawned on top of us: the box meanwhile')
+frames({ alice, friend }, 3.2)
+check(running(alice), 'GO')
+frames({ friend }, 1.5)          -- (far off: teleported first)
+check(running(friend), 'the slow player gets their own countdown')
+
+-- the ghost car is there at GO (it loaded parked during the countdown), not the box
+check(friend.veh[#friend.veh]:find('^s:USER:ghost Friend:') and friend.alpha[2] == 0.5, 'ghost car there right after GO')
 
 -- a teleport cancels a run
-alice:drive({ { A[1] - 0.0005, A[2] }, S }, 20)
-alice:stop()
-alice:drive({ S, A, B }, 20)
 alice.M.onBeamNGEarthTeleported({})
 check(lastMsg(alice):find('cancelled'), 'teleport cancels the run')
-check(uiState(friend).race.standings[1].run == false, 'and it shows as not running')
+for _, e in ipairs(uiState(friend).race.standings) do
+  if e.name == 'Alice' then check(e.run == false, 'and it shows as not running') end
+end
+
+-- a start does not throw away another player's run under way (a short one is fine: the restarts above)
+later = later + 25
+alice:say('/race loop-1')
+check(last(alice):find('Friend is still driving'), 'no start over a run under way: ' .. last(alice))
+check(running(friend), 'Friend drives on')
+friend.M.onBeamNGEarthTeleported({})                -- (Friend gives up: starting is fine again)
+
+-- stop while held lets the car go
+alice.M.ui('start', 'loop-1')
+frames({ alice }, 1)
+check(alice.frozen, 'held on the grid')
+alice.M.ui('stop')
+check(not alice.frozen and uiState(alice).state == 'idle', 'race stopped on the grid: let go')
+alice.M.ui('start', 'loop-1')
+
+-- progress and a result from the start before (still on their way at a new start): times kept, standings untouched
+local rev = routes()['loop-1'].rev
+serverEvent('brcProgress', 0, enc({ route = 'loop-1', rev = rev, id = 0, cp = 1, t = 5 }))
+serverEvent('brcResult', 0, enc({ route = 'loop-1', rev = rev, id = 0, t = 999, splits = { 500, 999 } }))
+check(last(alice):find('Alice: loop%-1 in 16:39'), 'a late result still counts as a time')
+check(#uiState(friend).race.standings == 0, 'but not in the new start\'s standings')
 
 -- the data survives a server restart
 dofile(SRC .. '/server/main.lua')
 alice:say('/race list')
 local l = alice.chat[#alice.chat - 1]
-check(l:find('loop%-1 %(2%.0 km, 1 checkpoints, by Alice, best 1:39.* by Friend%)'), 'after a restart: ' .. l)
+check(l:find('loop%-1 %(2%.0 km, 1 checkpoints, by Alice, best 1:4.* by Friend%)'), 'after a restart: ' .. l)
 
 -- stop clears the GPS
 alice:say('/race stop')
 check(alice.gpsState == nil, '/race stop clears the GPS')
+
+-- dev mode (dev/): the server plugin inside one game, no BeamMP server; a saved file reloads both sides
+local d = newClient(3, 'Dev', A[1], A[2])
+clients[3] = nil
+local mtime, broken = 1, false
+local paths = { ['/beamraceServer/main.lua'] = '/server/main.lua',
+  ['/lua/ge/extensions/beamrace.lua'] = '/client/lua/ge/extensions/beamrace.lua',
+  ['/ui/modules/apps/BeamRace/app.js'] = '/client/ui/modules/apps/BeamRace/app.js' }
+local e = d.env
+e.MPCoreNetwork = { isMPSession = function() return false end }
+e.log, e.loadstring = function() end, function(src, name) local f, err = loadstring(src, name) return f, err end
+e.readFile = function(p) return broken and 'not lua (' or io.open(SRC .. paths[p], 'rb'):read('*a') end
+e.FS = { stat = function() return { modtime = mtime, filesize = 1 } end,
+  directoryCreate = function(_, dir) mkdirp(dir) end,
+  removeFile = function(_, p) os.remove(p) end, renameFile = function(_, a, b) os.rename(a, b) end }
+local reloads = 0
+e.setExtensionUnloadMode = function() end
+e.extensions.reload = function()
+  reloads = reloads + 1
+  local chunk = assert(loadfile(SRC .. '/client/lua/ge/extensions/beamrace.lua'))
+  setfenv(chunk, e)
+  d.M = chunk()
+  e.beamrace = d.M
+end
+local chunk = assert(loadfile(SRC .. '/dev/lua/ge/extensions/beamraceDev.lua'))
+setfenv(chunk, e)
+local dev = chunk()
+dev.onExtensionLoaded()
+local function devFrames(seconds)
+  for _ = 1, math.floor(seconds * 30) do
+    if d.teleported then d.teleported = false d.M.onBeamNGEarthTeleported({}) end
+    dev.onUpdate(1 / 30)
+    d.M.onUpdate(1 / 30, 1 / 30)
+  end
+end
+devFrames(0.2)
+d.gpsState = gpsStops({ S, A, B, A })
+d.M.ui('save', 'dev-1')
+d.M.ui('start', 'dev-1')
+devFrames(7)
+check(uiState(d).state == 'running', 'dev: saved and started without a BeamMP server: ' .. tostring(uiState(d).state))
+local was = reloads
+mtime = 2
+devFrames(1)
+check(reloads == was + 1 and uiState(d).race == nil and uiState(d).routes[1].name == 'dev-1',
+  'dev: a saved file reloads both sides, the route kept')
+mtime, broken = 3, true
+devFrames(1)
+check(reloads == was + 1 and uiState(d).routes[1].name == 'dev-1', 'dev: a file that does not compile: the old one stays')
 
 print(fails == 0 and 'ALL PASS' or (fails .. ' FAILED'))
 os.exit(fails == 0 and 0 or 1)

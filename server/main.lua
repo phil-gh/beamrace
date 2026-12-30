@@ -8,12 +8,17 @@ local GHOST_MAX_BYTES = 3000000  -- box track + real-car recording (~1.2 KB a se
 local MAX_POINTS = 11            -- BeamNG.Earth's GPS takes 11 stops at most
 local R = 25                     -- m: the client's checkpoint radius
 local SPAWN_MAX = 200            -- m: the spawn point at most this far from the start line
+local LOAD_MAX = 30              -- s: the countdown starts then, ready or not
+local RUN_KEEP = 20              -- s: a run going longer is not thrown away by someone else's start
+local TIMING = 2                 -- times are from a standing start at GO (older ones ran from the start line: dropped)
 -- a route's points: spawn point, start line, checkpoints..., finish line (v = 2; a route saved before has no spawn
 -- point and is not raced: save it again)
 
-local db = { routes = {} }
+local db = { routes = {}, timing = TIMING }
 local pending = {}               -- pid -> the ghost being received { id, n, parts, got }
-local active = nil               -- the race on now: { name, rev, by, runs = { [player] = { cp, t, run, best } } }
+local active = nil               -- the race on now: { id, name, rev, by, waiting = { [pid] }, deadline, runs = {
+local starts = 0                 --   [player] = { cp, t, run, best } } }
+local up = {}                    -- pids whose client mod has talked to us: a start waits only for those
 
 local function encode(t) return Util.JsonEncode(t) end
 local function decode(s)
@@ -76,7 +81,7 @@ local function stateMsg()
   local routes = {}
   for name, r in pairs(db.routes) do
     local v2 = r.v == 2
-    routes[#routes + 1] = { name = name, by = r.by, cps = #r.points - 3, dist = r.dist, old = not v2,
+    routes[#routes + 1] = { name = name, rev = r.rev, by = r.by, cps = #r.points - 3, dist = r.dist, old = not v2,
       spawn = v2 and r.points[1] or nil, start = v2 and r.points[2] or nil,
       best = r.best and { by = r.best.by, t = r.best.t } }
   end
@@ -97,20 +102,46 @@ local function stateMsg()
 end
 local function broadcast(pid) MP.TriggerClientEvent(pid or -1, 'brcState', stateMsg()) end
 
--- the route (and the best run's ghost, in chunks) to one player, or to all with pid -1
-local function sendRoute(pid, name, r)
-  local load = { name = name, rev = r.rev, points = r.points, best = r.best and r.best.t }
+-- everyone to the start: in a random order behind the start line; each gets the route and the best run's ghost
+local function lineUp(name, r, by)
+  starts = starts + 1
+  active = { id = starts, name = name, rev = r.rev, by = by, runs = {}, waiting = {}, deadline = os.time() + LOAD_MAX }
+  local order = {}
+  for pid in pairs(MP.GetPlayers() or {}) do order[#order + 1] = pid end
+  for i = #order, 2, -1 do
+    local j = math.random(i)
+    order[i], order[j] = order[j], order[i]
+  end
   local g = r.best and decode(readFile(ghostPath(name)))
   local data = g and type(g.d) == 'string' and #g.d > 0 and encode({ d = g.d, car = g.car })
+  local load = { id = starts, name = name, rev = r.rev, points = r.points, best = r.best and r.best.t }
   local n = 0
   if data then
     n = math.ceil(#data / CHUNK)
     load.ghost = { by = g.by, t = g.t, splits = g.splits, n = n }
   end
-  MP.TriggerClientEvent(pid, 'brcLoad', encode(load))
-  for i = 1, n do
-    MP.TriggerClientEvent(pid, 'brcGhost', encode({ i = i, n = n, d = data:sub((i - 1) * CHUNK + 1, i * CHUNK) }))
+  for slot, pid in ipairs(order) do
+    -- (not one still loading the mods, or without them: it would hold everyone for LOAD_MAX)
+    active.waiting[pid] = up[pid]
+    load.slot = slot
+    MP.TriggerClientEvent(pid, 'brcLoad', encode(load))
+    for i = 1, n do
+      MP.TriggerClientEvent(pid, 'brcGhost', encode({ i = i, n = n, d = data:sub((i - 1) * CHUNK + 1, i * CHUNK) }))
+    end
   end
+end
+
+-- the countdown, once all have loaded or LOAD_MAX is over
+local function checkGo()
+  if not (active and active.waiting) then return end
+  if next(active.waiting) and os.time() < active.deadline then return end
+  active.waiting = nil
+  MP.TriggerClientEvent(-1, 'brcGo', encode({ id = active.id }))
+end
+local function onReady(pid, d)
+  if not (active and active.waiting and d and d.id == active.id) then return end
+  active.waiting[pid] = nil
+  checkGo()
 end
 
 local function endRace(why)
@@ -124,7 +155,7 @@ local HELP = {
   '/race list - the routes;  /race top NAME - a scoreboard',
   '/race save NAME - plan it on the map first: stop 1 the spawn point, stop 2 the start line, more stops checkpoints,',
   '  the destination the finish (save before driving there: a stop reached is gone)',
-  '/race NAME - start a race on it for everyone (one at a time): stop at the spawn point, the clock starts at the line',
+  '/race NAME - everyone is lined up behind the start line, held till 3-2-1-GO (again: a new start)',
   '/race stop - end the race;  /race ghost - ghost car / box / off;  /race delete NAME',
   'or use the BeamRace UI app (UI apps: add "BeamRace")',
 }
@@ -135,9 +166,8 @@ local function command(pid, cmd, arg)
     for _, l in ipairs(HELP) do say(pid, l) end
   elseif cmd == 'state' then
     broadcast(pid)
-  elseif cmd == 'hello' then                         -- (a client mod that just started: the state, and the race on)
+  elseif cmd == 'hello' then                         -- (a client mod that just started; a race on: in at the next start)
     broadcast(pid)
-    if active then sendRoute(pid, active.name, db.routes[active.name]) end
   elseif cmd == 'list' then
     local names = {}
     for n in pairs(db.routes) do names[#names + 1] = n end
@@ -174,15 +204,17 @@ local function command(pid, cmd, arg)
       broadcast()
     elseif r.v ~= 2 then
       say(pid, name .. ' was saved before spawn points: save it again')
-    elseif active and active.name ~= name then
-      say(pid, 'the race on ' .. active.name .. ' is on: end it first (/race stop)')
-    elseif active then
-      sendRoute(pid, name, r)                        -- (the race on: this player gets it again)
-    else
-      active = { name = name, rev = r.rev, by = MP.GetPlayerName(pid), runs = {} }
-      sendRoute(-1, name, r)
-      say(-1, active.by .. ' started a race on ' .. name .. ' for everyone: drive to the start (GPS)')
+    else                                             -- (a race on or not: a new start, whoever asks ...)
+      local me = MP.GetPlayerName(pid)
+      for who, e in pairs(active and active.runs or {}) do   -- (... unless it would throw away another's run)
+        if e.run and who ~= me and os.time() - (e.since or 0) > RUN_KEEP then
+          return say(pid, who .. ' is still driving: wait for their finish (or /race stop ends the race for everyone)')
+        end
+      end
+      lineUp(name, r, me)
+      say(-1, active.by .. ' started a race on ' .. name .. ' for everyone')
       broadcast()
+      checkGo()
     end
   elseif db.routes[cmd] then
     command(pid, 'go', cmd)
@@ -222,14 +254,16 @@ local function onRoute(pid, d)
   broadcast()
 end
 
--- a player's run in the race on: left the start (cp 0), passed checkpoint cp, or gave up (cp -1)
+-- a player's run in the race on: left the start (cp 0), passed checkpoint cp, or gave up (cp -1); only from this
+-- start (id): one still on its way from the start before must not land in the new standings
 local function onProgress(pid, d)
-  if not (active and d and d.route == active.name and d.rev == active.rev and num(d.cp, -1, MAX_POINTS)
+  if not (active and d and d.id == active.id and d.route == active.name and d.rev == active.rev and num(d.cp, -1, MAX_POINTS)
           and num(d.t, 0, 86400)) then return end
   local who = MP.GetPlayerName(pid)
   local e = active.runs[who] or {}
   active.runs[who] = e
   e.cp, e.t, e.run = math.max(d.cp, 0), d.cp < 0 and 0 or d.t, d.cp >= 0
+  if d.cp == 0 then e.since = os.time() end
   broadcast()
 end
 
@@ -272,7 +306,7 @@ local function onResult(pid, d)
   end
   pending[pid] = nil
   save()
-  if active and active.name == d.route and active.rev == r.rev then
+  if active and active.id == d.id and active.name == d.route and active.rev == r.rev then   -- (the time counts anyway)
     local e = active.runs[who] or {}
     active.runs[who] = e
     e.cp, e.t, e.run, e.best = #r.points - 2, d.t, false, math.min(e.best or d.t, d.t)
@@ -296,18 +330,25 @@ function BR_onGhost(pid, data) guard(onGhost, pid, data) end
 function BR_onResult(pid, data) guard(onResult, pid, data) end
 function BR_onProgress(pid, data) guard(onProgress, pid, data) end
 function BR_onCmd(pid, data)                         -- (the UI app: { c = command, a = argument }, as /race c a)
+  up[pid] = true                                     -- (hello at the mod's start, state from the app)
   guard(function(p, d)
     if d and type(d.c) == 'string' then command(p, d.c:lower(), type(d.a) == 'string' and d.a or '') end
   end, pid, data)
 end
-function BR_onLeave(pid) pending[pid] = nil end
+function BR_onReady(pid, data) up[pid] = true guard(onReady, pid, data) end
+function BR_onTick() checkGo() end
+function BR_onLeave(pid)
+  local e = active and active.runs[MP.GetPlayerName(pid)]
+  if e then e.run = false end                        -- (gone: no longer a run in the way of a start)
+  pending[pid], up[pid] = nil, nil
+  if active and active.waiting then active.waiting[pid] = nil checkGo() end
+end
 function BR_onJoin(pid)
   local n = 0
   for _ in pairs(db.routes) do n = n + 1 end
   say(pid, string.format('BeamRace: %d route%s. /race help', n, n == 1 and '' or 's'))
-  if active then                                     -- (a race on: theirs too)
-    say(pid, 'a race on ' .. active.name .. ' is on: drive to the start (GPS)')
-    sendRoute(pid, active.name, db.routes[active.name])
+  if active then
+    say(pid, 'a race on ' .. active.name .. ' is on: you are in at the next start')
     broadcast(pid)
   end
 end
@@ -324,6 +365,15 @@ do
   local d = decode(readFile(DATA))
   if d and type(d.routes) == 'table' then db = d end
 end
+if db.timing ~= TIMING then                           -- (the routes stay)
+  for name, r in pairs(db.routes) do
+    r.times, r.best = {}, nil
+    os.remove(ghostPath(name))
+  end
+  db.timing = TIMING
+  save()
+end
+math.randomseed(os.time())
 MP.RegisterEvent('onChatMessage', 'BR_onChat')
 MP.RegisterEvent('onPlayerJoin', 'BR_onJoin')
 MP.RegisterEvent('onPlayerDisconnect', 'BR_onLeave')
@@ -332,6 +382,9 @@ MP.RegisterEvent('brcGhost', 'BR_onGhost')
 MP.RegisterEvent('brcResult', 'BR_onResult')
 MP.RegisterEvent('brcProgress', 'BR_onProgress')
 MP.RegisterEvent('brcCmd', 'BR_onCmd')
+MP.RegisterEvent('brcReady', 'BR_onReady')
+MP.RegisterEvent('brcTick', 'BR_onTick')
+MP.CreateEventTimer('brcTick', 500)
 local n = 0
 for _ in pairs(db.routes) do n = n + 1 end
 print(string.format('[BeamRace] loaded: %d routes', n))

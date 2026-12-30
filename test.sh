@@ -1,7 +1,7 @@
 #!/bin/bash
 # Runs the offline check (test.lua) in a temp dir, and a syntax check of the server plugin under Lua 5.4 (BeamMP: 5.3).
 set -e
-src="$(cd "$(dirname "$0")" && pwd)"
+src="$(cd "$(dirname "$0")" && (pwd -W 2>/dev/null || pwd))"   # (-W: a Windows lua reads C:/..., not /c/...)
 "${LUA54:-lua5.4}" -e "assert(loadfile('$src/server/main.lua'))"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT

@@ -10,8 +10,11 @@
 local M = {}
 
 local R = 25             -- m: a checkpoint is passed within this distance
-local SPAWN_R = 20       -- m: "at the spawn point" (stop there to be ready)
-local STOP_V = 1         -- m/s: stopped
+local GRID_FIRST = 5     -- m: the first car's place behind the start line
+local GRID_GAP = 8       -- m: between the cars lined up behind it
+local FAR = 300          -- m: farther off, BeamNG.Earth loads the world there first
+local SETTLE = 2         -- s the roads must have stayed loaded before we report ready
+local COUNT = 3          -- s of countdown
 local GATE_W = 24        -- m: the start / finish line's width (a crossing counts within it)
 local GATE_H = 4         -- m: the drawn gate's height
 local GATE_COLOR = { start = { 0.2, 1, 0.3, 0.2 }, finish = { 1, 0.25, 0.2, 0.2 } }   -- (80 % transparent)
@@ -23,6 +26,7 @@ local CAR_DT = 0.1       -- s between real-car samples
 local CAR_MAX = 18000    -- samples (30 min)
 local CAR_SEND = 1 / 30  -- s between position packets to the ghost car (BeamMP sends 50 a second)
 local CAR_CLEAR = 15     -- m: the ghost car spawns only this far from us (it is solid until its ghost flag is on)
+local CAR_PARK = 50      -- m: over its start, hidden, the ghost car loads there while we are held (it takes seconds)
 local FAKE = 250         -- the ghost car's BeamMP player id (the server's start at 0)
 local SID = FAKE .. '-0'
 local CHUNK = 16000      -- bytes of ghost data per message (BeamNG.Earth itself sends 24 KB ones)
@@ -30,15 +34,19 @@ local MODES = { car = 'box', box = 'off', off = 'car' }
 
 -- a route's points: spawn point, start line, checkpoints..., finish line
 local route              -- { name, rev, points = { { lat, lon }... }, best, gStart, gFin (gates, below) }
-local state = 'idle'     -- idle | armed (waiting: ready once stopped at the spawn point) | running
-local ready, warned, t, nextCp, splits, samples, clockT = false, false, 0, 3, {}, {}, 0
+local state = 'idle'     -- idle | loading (lined up, held) | countdown | running | done (till the next start)
+local t, nextCp, splits, samples, clockT = 0, 3, {}, {}, 0
+local grid = {}            -- the start under way: { needTp, placed, sent, go, wait, settled, hold, count, n }
 local driven, prevP = 0, nil   -- m driven this run (the GPS knows a map-stops route only to the next stop); last pose
 local face, faceT, tuneT = nil, nil, 0   -- teleport to a spawn point: then turn to the start line; finish-line tuning
 local ghost, ghostIn = nil, nil   -- ghost: { by, t, splits, s = { { lat, lon, alt, hdg }... }, car }
 local ghostMode = 'car'
 local registered = false
 local server = {}        -- the server's last brcState: { routes, race }
+local selected = nil     -- the route the app's Start button means: ours, till someone's start moves everyone to theirs
+local lasts, finished = {}, nil   -- our last time per route { rev, t }; this start's finish time
 local clock = 0          -- s of sim time (the ghost car's packet clock)
+local banner = nil       -- the big text mid screen: { text, left (s), scale, diff (s to the ghost), by }
 -- real-car recording: BeamMP's latest position packet of our car, our inputs, the run's samples
 local lastPkt, inputs, bucket = nil, {}, nil
 local carS, carI, carVeh, carLast, carBad = {}, {}, nil, nil, false
@@ -84,31 +92,69 @@ local function crossed(gt, p0, p)
   return x0 * gt[3] + y0 * gt[4] < 0 and x1 * gt[3] + y1 * gt[4] >= 0 and math.abs(y1 * gt[3] - x1 * gt[4]) <= GATE_W / 2
 end
 
+-- mid screen: drawn with imgui, so it shows without the UI app ---------------------------------------------------------
+
+local function flash(text, seconds, scale, diff, by)
+  banner = { text = text, left = seconds or 1, scale = scale or 7, diff = diff, by = by }
+end
+local function sound(name)
+  local e = g('Engine')
+  if e then e.Audio.playOnce('AudioGui', 'event:>UI>' .. name) end
+end
+local function drawBanner(dtReal)
+  local im = g('ui_imgui')
+  if not (banner and im) then return end
+  local vp = im.GetMainViewport()
+  im.SetNextWindowPos(im.ImVec2(vp.Pos.x + vp.Size.x * 0.5, vp.Pos.y + vp.Size.y * 0.3), im.Cond_Always, im.ImVec2(0.5, 0.5))
+  im.SetNextWindowBgAlpha(0.5)
+  im.Begin('##beamraceBanner', nil, bit.bor(im.WindowFlags_NoTitleBar, im.WindowFlags_AlwaysAutoResize,
+    im.WindowFlags_NoInputs, im.WindowFlags_NoFocusOnAppearing, im.WindowFlags_NoSavedSettings))
+  im.SetWindowFontScale(banner.scale)
+  im.TextUnformatted(banner.text)
+  if banner.diff then                       -- (green: ahead of the ghost, red: behind it)
+    local c = banner.diff <= 0 and im.ImVec4(0.2, 1, 0.3, 1) or im.ImVec4(1, 0.25, 0.2, 1)
+    im.TextColored(c, delta(banner.diff) .. ' s vs ' .. banner.by)
+  end
+  im.End()
+  banner.left = banner.left - dtReal
+  if banner.left <= 0 then banner = nil end
+end
+
 -- the UI app ---------------------------------------------------------------------------------------------------------
 
 local function pushUi()
   local gh = g('guihooks')
   if not gh then return end
   local cfg = g('MPConfig')
+  local last
+  for _, r in ipairs(server.routes or {}) do
+    local l = r.name == selected and lasts[selected]
+    if l and l.rev == r.rev then last = l.t end
+  end
   gh.trigger('BeamRaceState', { routes = server.routes or {}, race = server.race, mode = ghostMode,
-    me = cfg and cfg.getNickname and cfg.getNickname() or '', state = state, ready = ready, route = route and route.name })
+    me = cfg and cfg.getNickname and cfg.getNickname() or '', state = state, route = route and route.name,
+    selected = selected, last = last, finished = finished })
 end
 local function pushClock()
   local gh = g('guihooks')
   if gh then
-    gh.trigger('BeamRaceClock', { t = t, cp = #splits, n = route and #route.points - 2 or 0, state = state, ready = ready })
+    gh.trigger('BeamRaceClock', { t = t, cp = #splits, n = route and #route.points - 2 or 0, state = state })
   end
 end
 
--- the app's buttons: refresh, ghost (cycle car / box / off), teleport NAME, save NAME, start NAME, delete NAME, stop
+-- the app's buttons: refresh, select NAME, ghost (cycle car / box / off), teleport NAME, save NAME, start NAME, delete NAME, stop
 function M.ui(cmd, arg)
   if cmd == 'refresh' then
     pushUi()
     send('brcCmd', { c = 'state' })
+  elseif cmd == 'select' then
+    selected = arg
+    pushUi()
   elseif cmd == 'ghost' then
     ghostMode = MODES[ghostMode]
     pushUi()
   elseif cmd == 'teleport' then             -- to the route's spawn point, then facing its start line (onUpdate)
+    if state == 'loading' or state == 'countdown' then return end      -- (held on the grid)
     local r, a = nil, api()
     for _, x in ipairs(server.routes or {}) do if x.name == arg then r = x end end
     if not (r and type(r.spawn) == 'table' and type(r.start) == 'table' and a) then
@@ -125,9 +171,9 @@ local function setGps()
   local a = api()
   if not (a and route) then return end
   local pts, n = {}, #route.points
-  for i, p in ipairs(route.points) do
-    pts[i] = { lat = p[1], lon = p[2],
-      name = i == 1 and 'Spawn' or i == 2 and 'Start' or i == n and 'Finish' or ('CP ' .. (i - 2)) }
+  for i = 2, n do                 -- (not the spawn point: it lies behind the grid, the GPS would turn us round)
+    local p = route.points[i]
+    pts[i - 1] = { lat = p[1], lon = p[2], name = i == 2 and 'Start' or i == n and 'Finish' or ('CP ' .. (i - 2)) }
   end
   local ok, why = a.gpsSetRoute(pts)
   if not ok then msg('GPS: ' .. tostring(why)) end
@@ -278,7 +324,7 @@ local function carSpawn(x, y, z, rot)
   gc.spawned, gc.ii, gc.lastGt, gc.flagT = true, 1, -1, 0
 end
 
-local function carUpdate(a, p, gt, dtReal)
+local function carUpdate(a, p, gt, dtReal, parked)
   if not (ghost and ghost.car and ghostMode == 'car' and mpOk()) then return carDespawn() end
   if a.rebasing and a.rebasing() then return end
   local ma = package.loaded['beamngEarth/mpanchor']
@@ -294,18 +340,21 @@ local function carUpdate(a, p, gt, dtReal)
   gc.sendT = CAR_SEND
   local x, y, z, rot, vel, rvel = carPose(a, gt)
   if not x then return end
+  if parked then z, vel, rvel = z + CAR_PARK, { 0, 0, 0 }, { 0, 0, 0 } end   -- (BeamMP teleports it down at GO)
+  if parked ~= gc.parked then gc.parked, gc.flagT = parked, 0 end
   g('positionGE').handle('p:' .. SID .. ':' .. jsonEncode({ pos = { x, y, z }, rot = rot, vel = vel, rvel = rvel,
     tim = clock + 10, ping = 0 }))
   if not gc.spawned then
     local px, py = a.toGame(p.lat, p.lon, p.alt or 0)
-    if px and (x - px) ^ 2 + (y - py) ^ 2 < CAR_CLEAR ^ 2 then return end
+    if not parked and px and (x - px) ^ 2 + (y - py) ^ 2 < CAR_CLEAR ^ 2 then return end
     carSpawn(x, y, z, rot)
     if not gc.spawned then return end
   end
   local c = ghost.car
+  if parked then gc.lastGt, gc.ii = -1, 1 end      -- (its inputs from GO on)
   if gt < gc.lastGt then gc.ii = 1 end              -- (played again from the start: from its first, full input state)
   gc.lastGt = gt
-  while c.i[gc.ii] and c.i[gc.ii][1] <= gt do
+  while not parked and c.i[gc.ii] and c.i[gc.ii][1] <= gt do
     if next(c.i[gc.ii][2]) then g('MPInputsGE').handle('i:' .. SID .. ':' .. jsonEncode(c.i[gc.ii][2])) end
     gc.ii = gc.ii + 1
   end
@@ -317,8 +366,110 @@ local function carUpdate(a, p, gt, dtReal)
     if id and id >= 0 then
       g('be'):queueObjectFastLua(id, 'obj:setGhostEnabled(true)')
       local o = g('getObjectByID') and g('getObjectByID')(id)
-      if o and o.setMeshAlpha then o:setMeshAlpha(GHOST_ALPHA, '') end
+      if o and o.setMeshAlpha then o:setMeshAlpha(parked and 0 or GHOST_ALPHA, '') end
     end
+  end
+end
+
+-- the start: lined up behind the start line, held till the countdown ----------------------------------------------------
+
+local function freeze(on)
+  local veh = g('getPlayerVehicle') and g('getPlayerVehicle')(0)
+  if veh then veh:queueLuaCommand('controller.setFreeze(' .. (on and 1 or 0) .. ')') end
+end
+local function held() return state == 'loading' or state == 'countdown' end
+
+-- our place: in a straight line from the start line towards the spawn point (hacky: a bend there puts cars off road)
+local function gridSpot()
+  local sp, st = route.points[1], route.points[2]
+  local k = (GRID_FIRST + ((route.slot or 1) - 1) * GRID_GAP) / math.max(1, dist(sp[1], sp[2], st[1], st[2]))
+  return st[1] + (sp[1] - st[1]) * k, st[2] + (sp[2] - st[2]) * k
+end
+
+local function place(a)                     -- (safeTeleport also resets and repairs)
+  local sp, veh, q = g('spawn'), g('getPlayerVehicle') and g('getPlayerVehicle')(0), g('quatFromDir')
+  local lat, lon = gridSpot()
+  local pose = a.pose()
+  local x, y, z = a.toGame(lat, lon, pose and pose.alt or 0)
+  local x1, y1 = a.toGame(route.points[1][1], route.points[1][2], 0)
+  local x2, y2 = a.toGame(route.points[2][1], route.points[2][2], 0)
+  if not (sp and veh and q and x and x1 and x2) then return false end
+  z = a.groundHeight and a.groundHeight(x, y) or z
+  local m = math.max(1e-6, math.sqrt((x2 - x1) ^ 2 + (y2 - y1) ^ 2))
+  sp.safeTeleport(veh, vec3(x, y, z), q(vec3((x2 - x1) / m, (y2 - y1) / m, 0), vec3(0, 0, 1)))
+  freeze(true)
+  return true
+end
+
+-- the ground, roads and buildings there? (BeamNG.Earth's own load progress; trees and far land do not matter)
+local function roadsLoaded()
+  local progress = package.loaded['beamngEarth/loadprogress']
+  if not (progress and progress.active()) then return true end
+  local ok, done = pcall(function()
+    local st = g('beamngEarth_core')._state()
+    local lp = st.loadProgress
+    local roads = lp and lp.anchorId == st.anchorId and lp.roads
+    local queued = package.loaded['beamngEarth/roads'].queued()
+    return roads and roads[1] >= roads[2] and (tonumber(queued) or 0) == 0
+  end)
+  return ok and done
+end
+
+local function go()
+  freeze(false)
+  state, t, nextCp, splits, samples, clockT, driven, prevP = 'running', 0, 3, {}, {}, 0, 0, nil
+  carS, carI, carLast, carBad, bucket = {}, { { 0, {} } }, nil, false, nil
+  for k, v in pairs(inputs) do carI[1][2][k] = v end     -- (the inputs as they are: BeamMP sends only changes)
+  carVeh = spawnInfo()
+  send('brcProgress', { route = route.name, rev = route.rev, id = route.id, cp = 0, t = 0 })
+  pushUi()
+  flash('GO!')
+  sound('Missions>Checkpoint')
+end
+
+-- loading: placed once the world is there; "ready" to the server once it stayed loaded; then its go (brcGo)
+local function loadingText()
+  if grid.sent then return 'Waiting for the others ...' end
+  local ok, roads = pcall(function() return g('beamngEarth_core')._state().loadProgress.roads end)
+  if ok and roads and roads[2] > 0 then
+    return string.format('Loading ... roads & buildings %d/%d', math.min(roads[1], roads[2]), roads[2])
+  end
+  return 'Loading ...'
+end
+
+local function updateStart(a, dtReal)
+  grid.hold = grid.hold - dtReal
+  if grid.placed and grid.hold <= 0 then grid.hold = 0.25 freeze(true) end   -- (a reset lets go: hold again)
+  if state == 'loading' then
+    grid.wait = grid.wait + dtReal
+    flash(loadingText(), 0.5, 2)
+    local busy = not (a and a.ready()) or (a.rebasing and a.rebasing()) or grid.needTp
+    if not busy and not grid.sent and not (g('getPlayerVehicle') and g('getPlayerVehicle')(0)) then
+      grid.sent = true                      -- (no car, e.g. spectating: nothing to load for, nobody to hold)
+      send('brcReady', { id = route.id })
+    end
+    if not busy and not grid.placed then
+      if grid.wait > 0.2 then grid.placed = place(a) end
+    elseif not busy then
+      grid.settled = roadsLoaded() and grid.settled + dtReal or 0
+      if grid.settled >= SETTLE and not grid.sent then
+        grid.sent = true
+        place(a)                            -- (again: onto the finished road)
+        send('brcReady', { id = route.id })
+      end
+    end
+    -- (the server's go is final: also with our car never placed, or a teleport that never said it was done)
+    if grid.go then
+      if not grid.sent and not busy then place(a) end   -- (the server waited long enough)
+      state, grid.count, grid.n = 'countdown', COUNT, COUNT + 1
+      banner = nil
+      pushUi()
+    end
+  else
+    grid.count = grid.count - dtReal
+    local n = math.ceil(grid.count)
+    if n <= 0 then return go() end
+    if n < grid.n then grid.n = n flash(tostring(n)) sound('Main>Click_Tonal_01') end
   end
 end
 
@@ -335,6 +486,7 @@ local function onSave(name)            -- a route from the GPS's stops (STOPS)
   pts[#pts + 1] = { gp.lat, gp.lon }
   if #pts < 3 then return msg('BeamRace: a route needs 3 stops at least: ' .. STOPS, 10) end
   local r = a.gpsRoute and a.gpsRoute()
+  selected = name
   send('brcRoute', { name = name, points = pts, dist = not gp.queue and r and r.dist or nil })
 end
 
@@ -342,15 +494,30 @@ local function onLoad(data)
   local d = jsonDecode(data)
   if type(d) ~= 'table' or type(d.points) ~= 'table' or #d.points < 3 then return end
   carDespawn()
-  route, state, ready, warned, ghost, ghostIn = d, 'armed', false, false, nil, nil
+  route, state, ghost, ghostIn, face, faceT = d, 'loading', nil, nil, nil, nil
+  grid = { wait = 0, settled = 0, hold = 0 }
+  selected, finished = d.name, nil
   local pts = d.points
   -- (the finish line across the way from the last stop before it, till the GPS's planned road says better: tuneFinish)
   d.gStart, d.gFin, tuneT = gate(pts[2], pts[1]), gate(pts[#pts], pts[#pts - 1]), 0
   if type(d.ghost) == 'table' then ghostIn = { meta = d.ghost, parts = {}, got = 0 } end
   setGps()
+  local a = api()
+  if a then
+    local p, lat, lon = a.ready() and a.pose(), gridSpot()
+    if not p or dist(p.lat, p.lon, lat, lon) > FAR then
+      local ok, why = a.teleport(lat, lon, 'BeamRace ' .. d.name)
+      grid.needTp = ok and true
+      if not ok then msg('BeamRace: teleport: ' .. tostring(why)) end
+    end
+  end
   pushUi()
-  msg('BeamRace: ' .. d.name .. ' loaded: to its spawn point (GPS, or Teleport in the BeamRace app), stop, go. '
-    .. 'The clock starts at the start line.', 10)
+  pushClock()
+end
+
+local function onGo(data)
+  local d = jsonDecode(data)
+  if type(d) == 'table' and route and d.id == route.id and state == 'loading' then grid.go = true end
 end
 
 local function onGhost(data)
@@ -371,7 +538,8 @@ end
 
 local function onStop()
   carDespawn()
-  route, state, ghost, ghostIn = nil, 'idle', nil, nil
+  if held() then freeze(false) end
+  route, state, ghost, ghostIn, banner = nil, 'idle', nil, nil, nil
   local a = api()
   if a then a.gpsClear() end
   pushUi()
@@ -386,7 +554,13 @@ end
 
 local function onState(data)
   local d = jsonDecode(data)
-  if type(d) == 'table' then server = d pushUi() end
+  if type(d) ~= 'table' then return end
+  server = d
+  selected = selected or (d.race and d.race.name)      -- (joined while a race is on)
+  local there = false
+  for _, r in ipairs(d.routes or {}) do there = there or r.name == selected end
+  if not there then selected = nil end                 -- (deleted, by anyone)
+  pushUi()
 end
 
 local function register()
@@ -396,6 +570,7 @@ local function register()
   add('brcSave', onSave, 'beamrace')
   add('brcLoad', onLoad, 'beamrace')
   add('brcGhost', onGhost, 'beamrace')
+  add('brcGo', onGo, 'beamrace')
   add('brcStop', onStop, 'beamrace')
   add('brcGhostToggle', onGhostToggle, 'beamrace')
   add('brcState', onState, 'beamrace')
@@ -404,11 +579,11 @@ end
 
 -- the run ----------------------------------------------------------------------------------------------------------
 
-local function progress(cp, time) send('brcProgress', { route = route.name, rev = route.rev, cp = cp, t = time }) end
+local function progress(cp, time) send('brcProgress', { route = route.name, rev = route.rev, id = route.id, cp = cp, t = time }) end
 
-local function vsGhost(i, time)
+local function vsGhost(i, time)           -- s to the ghost at split i, and whose it is
   local s = ghost and ghost.splits and ghost.splits[i]
-  return s and (' (' .. delta(time - s) .. ' vs ' .. ghost.by .. ')') or ''
+  if s then return time - s, ghost.by end
 end
 
 local function finish()
@@ -423,14 +598,16 @@ local function finish()
       id, n = tostring(os.time()) .. '-' .. tostring(math.random(1000000)), math.ceil(#data / CHUNK)
       for i = 1, n do send('brcGhost', { id = id, i = i, n = n, d = data:sub((i - 1) * CHUNK + 1, i * CHUNK) }) end
     end
-    send('brcResult', { route = route.name, rev = route.rev, t = t, splits = splits, ghost = id, n = n, dist = driven })
+    send('brcResult', { route = route.name, rev = route.rev, id = route.id, t = t, splits = splits, ghost = id, n = n, dist = driven })
     route.best = t
   else
-    send('brcResult', { route = route.name, rev = route.rev, t = t, splits = splits, n = 0, dist = driven })
+    send('brcResult', { route = route.name, rev = route.rev, id = route.id, t = t, splits = splits, n = 0, dist = driven })
   end
-  msg('Finish! ' .. fmt(t) .. vsGhost(#splits, t) .. '  (again: back to the spawn point)', 10)
-  state, ready, warned = 'armed', false, false
-  setGps()
+  flash('Finish! ' .. fmt(t), 4, 4, vsGhost(#splits, t))
+  sound('Missions>Checkpoint')
+  state, finished, lasts[route.name] = 'done', t, { rev = route.rev, t = t }
+  local a = api()
+  if a then a.gpsClear() end     -- (the route again would only have the GPS ask for a U-turn)
   pushUi()
   pushClock()
 end
@@ -497,10 +674,12 @@ function M.onUpdate(dtReal, dtSim)
   clock = clock + dtSim
   local a = api()
   local p = a and a.ready() and a.pose()
+  if not (p and p.camera) then drawBanner(dtReal) end
   if faceT then
     faceT = faceT - dtReal
     if faceT <= 0 and p then faceT = nil faceStart(a, p) end
   end
+  if held() then updateStart(a, dtReal) end
   if state == 'idle' or not p or p.camera then return end
   local p0 = prevP or p
   prevP = p
@@ -509,34 +688,6 @@ function M.onUpdate(dtReal, dtSim)
   if not route.tuned then
     tuneT = tuneT - dtReal
     if tuneT <= 0 then tuneT = 1 tuneFinish(a) end
-  end
-
-  if state == 'armed' then
-    -- ready: stopped at the spawn point (no running starts), till too far from it
-    local ds = dist(p.lat, p.lon, pts[1][1], pts[1][2])
-    if ds <= SPAWN_R and (p.speed or 0) < STOP_V then
-      if not ready then ready, warned = true, false msg('BeamRace: ready, the clock starts at the start line', 5) pushClock() pushUi() end
-    elseif ready and ds > dist(pts[1][1], pts[1][2], pts[2][1], pts[2][2]) + R then
-      ready = false
-      msg('BeamRace: too far from the spawn point: back there and stop')
-      pushClock()
-      pushUi()
-    end
-    if crossed(route.gStart, p0, p) then
-      if ready then
-        state, t, nextCp, splits, samples, clockT = 'running', 0, 3, {}, {}, 0
-        driven, ready = 0, false
-        carS, carI, carLast, carBad, bucket = {}, { { 0, {} } }, nil, false, nil
-        for k, v in pairs(inputs) do carI[1][2][k] = v end     -- (the inputs as they are: BeamMP sends only changes)
-        carVeh = spawnInfo()
-        progress(0, 0)
-        pushUi()
-        msg('Go!', 2)
-      elseif not warned then
-        warned = true
-        msg('BeamRace: not timed: stop at the spawn point first (or Teleport in the BeamRace app)', 6)
-      end
-    end
   end
 
   if state == 'running' then
@@ -553,7 +704,8 @@ function M.onUpdate(dtReal, dtSim)
       end
     elseif dist(p.lat, p.lon, pts[nextCp][1], pts[nextCp][2]) <= R then
       splits[#splits + 1] = t
-      msg(string.format('CP %d/%d  %s%s', nextCp - 2, #pts - 3, fmt(t), vsGhost(#splits, t)), 5)
+      flash(string.format('CP %d/%d  %s', nextCp - 2, #pts - 3, fmt(t)), 2, 3, vsGhost(#splits, t))
+      sound('Missions>Checkpoint')
       progress(#splits, t)
       nextCp = nextCp + 1
     end
@@ -569,16 +721,17 @@ function M.onUpdate(dtReal, dtSim)
   drawGate(a, route.gStart, 'start', p)
   drawGate(a, route.gFin, 'finish', p)
   local gt = state == 'running' and t or 0
-  if ghost then carUpdate(a, p, gt, dtReal) end
-  if ghost and (ghostMode == 'box' or ghostMode == 'car' and not gc.spawned) then drawGhost(a, gt) end
+  if ghost then carUpdate(a, p, gt, dtReal, held()) end            -- (held: parked over the grid, see CAR_PARK)
+  if ghost and (ghostMode == 'box' or ghostMode == 'car' and (not gc.spawned or gc.parked)) then drawGhost(a, gt) end
 end
 
 function M.onBeamNGEarthTeleported()
   prevP = nil                                       -- (no line crossed between where we were and where we are)
   if face then faceT = 1 end                        -- (a second for BeamNG.Earth to set the car down)
-  if route then setGps() end
+  if grid.needTp then grid.needTp, grid.wait = false, -0.8 end
+  if route and state ~= 'done' then setGps() end
   if state == 'running' then
-    state = 'armed'
+    state = 'done'
     progress(-1, 0)
     pushUi()
     pushClock()
@@ -586,6 +739,9 @@ function M.onBeamNGEarthTeleported()
   end
 end
 
-function M.onExtensionUnloaded() carDespawn() end
+function M.onExtensionUnloaded()
+  carDespawn()
+  if held() then freeze(false) end
+end
 
 return M
