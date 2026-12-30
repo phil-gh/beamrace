@@ -50,7 +50,8 @@ BeamMP server.
 **UI app:** Escape → UI apps → add **BeamRace** (category BeamNG.Earth). Pick a route under **Routes**; the big **Start** button
 and **Teleport** (to its spawn point) mean that one, and someone's start moves everyone to theirs. The main view shows
 your clock, last time and the record, and during a race the standings and **End race**. **Save route** saves the GPS
-route; routes are deleted in the list (click twice). The ghost button cycles **car → box → off**.
+route; routes are deleted in the list (click twice). Above 20 km/h the app fades out (in a race the clock stays) and
+comes back below 15 km/h. The ghost button cycles **car → box → off**.
 
 Or in chat:
 

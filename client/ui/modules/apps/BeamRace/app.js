@@ -2,6 +2,7 @@
 // saving the GPS route. Lua side: lua/ge/extensions/beamrace.lua (M.ui; hooks BeamRaceState / BeamRaceClock).
 angular.module('beamng.apps')
 .directive('beamRace', [function () {
+  var FADE = 20 / 3.6, BACK = 15 / 3.6   // m/s: fades out above, back below (apart: no flicker)
   var CSS =
     '.br-app{width:100%;height:100%;box-sizing:border-box;display:flex;flex-direction:column;gap:6px;padding:10px;border-radius:10px;background:rgba(18,20,24,.82);color:#fff;font-family:"Noto Sans",sans-serif;overflow:hidden}' +
     '.br-app .br-page{display:flex;flex-direction:column;gap:6px;height:100%;min-height:0}' +
@@ -28,12 +29,19 @@ angular.module('beamng.apps')
     '.br-app button.br-picked{box-shadow:inset 0 0 0 2px #ff6600}' +
     '.br-app button.br-del{flex:none;min-width:44px}' +
     '.br-app small{opacity:.6;font-weight:400;white-space:nowrap}' +
-    '.br-app input{all:unset;box-sizing:border-box;width:100%;min-height:44px;padding:8px 10px;border-radius:8px;background:rgba(255,255,255,.12);font-size:16px;cursor:text}'
+    '.br-app input{all:unset;box-sizing:border-box;width:100%;min-height:44px;padding:8px 10px;border-radius:8px;background:rgba(255,255,255,.12);font-size:16px;cursor:text}' +
+    // (driving: all of it fades out; in a race the clock stays, without the box)
+    '.br-app,.br-app .br-page>*{transition:opacity .5s,background-color .5s}' +
+    '.br-app.br-fast,.br-app.br-fast .br-page>*{transition-duration:2s}' +
+    '.br-app.br-fast{opacity:0;pointer-events:none}' +
+    '.br-app.br-fast.br-run{opacity:1;background:transparent}' +
+    '.br-app.br-fast.br-run .br-page>:not(.br-time){opacity:0}' +
+    '.br-app.br-fast .br-time{text-shadow:0 0 6px #000}'
   return {
     restrict: 'E',
     replace: true,
     template:
-      '<div class="br-app"><style>' + CSS + '</style>' +
+      '<div class="br-app" ng-class="{\'br-fast\': fast, \'br-run\': s.state === \'running\'}"><style>' + CSS + '</style>' +
         '<div class="br-page" ng-if="view === \'main\'">' +
           '<div class="br-head"><a ng-click="open(\'save\')">Save route</a><span style="flex:1"></span>' +
             '<a ng-click="ui(\'ghost\')" title="the record run\'s real car, a box, or none">Ghost: {{ s.mode }}</a>' +
@@ -158,9 +166,15 @@ angular.module('beamng.apps')
       scope.$on('BeamRaceClock', function (event, data) {
         scope.$evalAsync(function () { scope.c = data || scope.c })
       })
+      StreamsManager.add(['electrics'])
+      scope.$on('streamsUpdate', function (event, streams) {
+        if (!streams.electrics) return
+        var fast = streams.electrics.airspeed > (scope.fast ? BACK : FADE)
+        if (fast !== scope.fast) scope.$evalAsync(function () { scope.fast = fast })
+      })
       lua('refresh')
       var again = setInterval(function () { lua('refresh') }, 5000)   // (after a Lua reload; the server's state too)
-      scope.$on('$destroy', function () { clearInterval(again); scope.typing(false) })
+      scope.$on('$destroy', function () { clearInterval(again); scope.typing(false); StreamsManager.remove(['electrics']) })
     }
   }
 }]);

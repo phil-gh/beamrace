@@ -25,3 +25,4 @@ Short record of the work so far (Dec 2026).
     earlier single-player mod; GPS cleared at the finish.
 12. **UI app:** looks like the earlier single-player mod: big clock and buttons, own pages for routes and saving. The
     selected route is each player's own; a start selects it for everyone.
+13. **App fades out while driving:** above 20 km/h, back below 15; the clock stays during a race.
