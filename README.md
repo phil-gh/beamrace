@@ -28,16 +28,21 @@ Both zip `client/` into `Resources/Client/beamrace.zip` and copies `server/main.
 download for players who join. By hand: the same two steps; the zip holds `lua/`, `scripts/` and `ui/` at its top,
 with `/` in its paths (Windows PowerShell 5.1's `Compress-Archive` writes `\`: use `install.ps1`).
 
-## Develop (Windows, live reload)
+## Develop (live reload)
 
+```sh
+./dev.sh                                                    # Linux: links, then starts BeamNG.Earth; --remove
+```
 ```powershell
-powershell -ExecutionPolicy Bypass -File dev.ps1            # once; -Remove takes the links away
+powershell -ExecutionPolicy Bypass -File dev.ps1            # Windows, once; -Remove takes the links away
 ```
 
-Then start BeamNG.drive normally (single player, with BeamNG.Earth) and add the BeamRace UI app. No BeamMP server, no
+`dev.sh` starts `$BEAMNG_EARTH`, else the BeamNG.Earth AppImage next to the repo (`--link-only`: none); its user folder
+is `$BEAMNG_USER` (default `~/.local/share/BeamNG/BeamNG.drive/current`). Then play BeamNG.Earth in single player and add
+the BeamRace UI app. No BeamMP server, no
 auth key, no zip: `server/main.lua` runs inside the game, and saving it or the client's Lua reloads both (the race on
 is lost: Start again); saving the app's `app.js` reloads the UI. Routes and times: `settings/beamraceDev/` in the user
-folder. Not testable this way: several players, the ghost car (the box only), chat commands.
+folder (`settings/beamracedev/` on Linux). Not testable this way: several players, the ghost car (the box only), chat commands.
 
 Joining a BeamMP server switches all your own mods off: switch `beamrace` and `beamrace_dev` on again in the mod
 manager afterwards.
@@ -96,7 +101,7 @@ A new record's ghost reaches the others at the next race start.
 |---|---|
 | `client/` | the client mod (`beamrace.zip`): `lua/ge/extensions/beamrace.lua`, the UI app in `ui/modules/apps/BeamRace/`, `scripts/beamrace/modScript.lua` |
 | `server/main.lua` | the server plugin |
-| `dev.ps1`, `dev/` | live-reload dev setup (above), not in the zip |
+| `dev.sh`, `dev.ps1`, `dev/` | live-reload dev setup (above), not in the zip |
 | `test.sh`, `test.lua` | offline check: the real plugin and two client copies against a fake BeamMP and BeamNG.Earth (bash, e.g. Git Bash on Windows; needs `luajit`, `lua5.4` and a BeamNG.drive install for its JSON decoder: `BEAMNG_DIR`, default Steam's on Linux; `LUAJIT`, `LUA54` name other binaries) |
 | `install.sh`, `install.ps1` | build and install (`BEAMMP_SERVER` / `-Server`); the bash one tests first |
 

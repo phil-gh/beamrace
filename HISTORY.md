@@ -26,3 +26,6 @@ Short record of the work so far (Dec 2026).
 12. **UI app:** looks like the earlier single-player mod: big clock and buttons, own pages for routes and saving. The
     selected route is each player's own; a start selects it for everyone.
 13. **App fades out while driving:** above 20 km/h, back below 15; the clock stays during a race.
+14. **Ghost car at GO:** loads parked hidden over the grid during loading and countdown, no box for the first seconds.
+15. **Dev mode on Linux:** `dev.sh` links the mod and starts BeamNG.Earth; links at the top only (the game does not
+    mount links inside a mod folder), `dev.ps1` moved to the same layout. The game's MCP server drives it.
