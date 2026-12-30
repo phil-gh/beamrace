@@ -35,7 +35,7 @@ angular.module('beamng.apps')
             '<span ng-if="r.old" style="opacity:.6;">old: save it again (spawn point + start line)</span>' +
           '</span>' +
           '<button style="' + BTN + '" ng-click="ui(\'teleport\', r.name)" ng-disabled="r.old" title="to the spawn point, facing the start line">Teleport</button>' +
-          '<button style="' + BTN + '" ng-click="ui(\'start\', r.name)" ng-disabled="s.race || r.old">Start</button>' +
+          '<button style="' + BTN + '" ng-click="ui(\'start\', r.name)" ng-disabled="r.old" title="everyone lines up; a race on starts anew">Start</button>' +
           '<button style="' + RED + '" ng-click="del(r.name)">{{ sure == r.name ? \'Sure?\' : \'Delete\' }}</button>' +
         '</div>' +
         '<div ng-if="!s.routes.length" style="opacity:.6;">no routes yet</div>' +
@@ -68,8 +68,9 @@ angular.module('beamng.apps')
       scope.status = function () {
         var st = scope.c.state || scope.s.state
         if (st === 'running') return 'CP ' + scope.c.cp + '/' + scope.c.n
-        if (st === 'armed') return scope.c.ready ? 'ready: go, the clock starts at the start line'
-          : 'stop at the spawn point (GPS or Teleport), then go'
+        if (st === 'loading') return 'lining up: waiting for everyone'
+        if (st === 'countdown') return 'get ready'
+        if (st === 'done') return 'finished, or wait for the next Start'
         return ''
       }
       scope.clean = function () { scope.f.name = (scope.f.name || '').toLowerCase().replace(/[^a-z0-9_-]/g, '') }
@@ -91,7 +92,7 @@ angular.module('beamng.apps')
           data.routes = Array.isArray(data.routes) ? data.routes : []
           if (data.race && !Array.isArray(data.race.standings)) data.race.standings = []
           scope.s = data
-          if (data.state !== 'running') scope.c = { t: 0, cp: 0, n: 0, state: data.state, ready: data.ready }
+          if (data.state !== 'running') scope.c = { t: 0, cp: 0, n: 0, state: data.state }
         })
       })
       scope.$on('BeamRaceClock', function (event, data) {
