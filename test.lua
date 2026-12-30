@@ -376,6 +376,16 @@ check(math.abs(alice.lat - S[1]) < 1e-9 and math.abs(alice.lon - S[2]) < 1e-9, '
 frames({ alice }, 1.5)
 check(alice.tps[#alice.tps][3] == false, 'turned to face the start line, not reset')
 
+-- a start waits only for players whose client mod is up: not for one still joining, nor for one without a car
+clients[3] = { name = 'Joining', handlers = {}, chat = {} }      -- (connected, the mod not yet running)
+local carOf = friend.env.getPlayerVehicle
+friend.env.getPlayerVehicle = function() end                     -- (spectating)
+alice.M.ui('start', 'loop-1')
+frames({ alice, friend }, 4)
+check(uiState(alice).state == 'countdown', 'no wait for a joining player or one without a car')
+clients[3], friend.env.getPlayerVehicle = nil, carOf
+launch({ alice, friend })
+
 -- a teleport that never says it is done (BeamNG.Earth fires the event only on a world-ready change): the server's
 -- go releases that player all the same
 friend.lat = A[1] + 0.01

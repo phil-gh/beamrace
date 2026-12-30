@@ -17,6 +17,7 @@ local db = { routes = {}, timing = TIMING }
 local pending = {}               -- pid -> the ghost being received { id, n, parts, got }
 local active = nil               -- the race on now: { id, name, rev, by, waiting = { [pid] }, deadline, runs = {
 local starts = 0                 --   [player] = { cp, t, run, best } } }
+local up = {}                    -- pids whose client mod has talked to us: a start waits only for those
 
 local function encode(t) return Util.JsonEncode(t) end
 local function decode(s)
@@ -119,7 +120,8 @@ local function lineUp(name, r, by)
     load.ghost = { by = g.by, t = g.t, splits = g.splits, n = n }
   end
   for slot, pid in ipairs(order) do
-    active.waiting[pid] = true
+    -- (not one still loading the mods, or without them: it would hold everyone for LOAD_MAX)
+    active.waiting[pid] = up[pid]
     load.slot = slot
     MP.TriggerClientEvent(pid, 'brcLoad', encode(load))
     for i = 1, n do
@@ -319,14 +321,15 @@ function BR_onGhost(pid, data) guard(onGhost, pid, data) end
 function BR_onResult(pid, data) guard(onResult, pid, data) end
 function BR_onProgress(pid, data) guard(onProgress, pid, data) end
 function BR_onCmd(pid, data)                         -- (the UI app: { c = command, a = argument }, as /race c a)
+  up[pid] = true                                     -- (hello at the mod's start, state from the app)
   guard(function(p, d)
     if d and type(d.c) == 'string' then command(p, d.c:lower(), type(d.a) == 'string' and d.a or '') end
   end, pid, data)
 end
-function BR_onReady(pid, data) guard(onReady, pid, data) end
+function BR_onReady(pid, data) up[pid] = true guard(onReady, pid, data) end
 function BR_onTick() checkGo() end
 function BR_onLeave(pid)
-  pending[pid] = nil
+  pending[pid], up[pid] = nil, nil
   if active and active.waiting then active.waiting[pid] = nil checkGo() end
 end
 function BR_onJoin(pid)

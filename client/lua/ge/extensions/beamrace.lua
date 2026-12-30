@@ -440,6 +440,10 @@ local function updateStart(a, dtReal)
     grid.wait = grid.wait + dtReal
     flash(loadingText(), 0.5, 2)
     local busy = not (a and a.ready()) or (a.rebasing and a.rebasing()) or grid.needTp
+    if not busy and not grid.sent and not (g('getPlayerVehicle') and g('getPlayerVehicle')(0)) then
+      grid.sent = true                      -- (no car, e.g. spectating: nothing to load for, nobody to hold)
+      send('brcReady', { id = route.id })
+    end
     if not busy and not grid.placed then
       if grid.wait > 0.2 then grid.placed = place(a) end
     elseif not busy then
