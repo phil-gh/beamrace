@@ -14,6 +14,8 @@ BeamRace: race add-on for BeamNG.Earth over BeamMP. Read README.md for what it d
 Rules
 - Run `./test.sh` after every change; extend `test.lua` for new behaviour. Must print `ALL PASS`.
 - `./install.sh` only while the BeamMP server is stopped (it refuses otherwise).
+- Windows and Linux servers both: plugin paths relative with `/`, route names are file names (no Windows device
+  names), `install.sh` and `install.ps1` kept in step, LF line endings (`.gitattributes`).
 - No personal data in the repo: no home paths, user names, server keys (`ServerConfig.toml` stays out), real
   coordinates of players. Paths go through env vars (`BEAMMP_SERVER`, `BEAMNG_DIR`).
 - Comments say why, briefly. Keep it small: no new files or abstractions without need.

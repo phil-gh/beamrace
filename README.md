@@ -11,13 +11,22 @@ Shared routes, one race at a time for everyone, one scoreboard and the best run'
 
 ## Install
 
+Linux / macOS:
+
 ```sh
 BEAMMP_SERVER=/path/to/your/BeamMP-Server ./install.sh   # default: ../server beside this folder
 ```
 
-It runs the offline test, zips `client/` into `Resources/Client/beamrace.zip` and copies `server/main.lua` to
-`Resources/Server/BeamRace/main.lua`. Stop the server first: a mod zip changed under a running server breaks the
-download for players who join. By hand: the same two steps (zip the contents of `client/`: `lua scripts ui`).
+Windows (PowerShell):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File install.ps1 -Server C:\path\to\BeamMP-Server
+```
+
+Both zip `client/` into `Resources/Client/beamrace.zip` and copies `server/main.lua` to
+`Resources/Server/BeamRace/main.lua` (`install.sh` runs the offline test first). Stop the server first: a mod zip changed under a running server breaks the
+download for players who join. By hand: the same two steps; the zip holds `lua/`, `scripts/` and `ui/` at its top,
+with `/` in its paths (Windows PowerShell 5.1's `Compress-Archive` writes `\`: use `install.ps1`).
 
 ## Use
 
@@ -65,8 +74,8 @@ A new record's ghost reaches the others at the next race start.
 |---|---|
 | `client/` | the client mod (`beamrace.zip`): `lua/ge/extensions/beamrace.lua`, the UI app in `ui/modules/apps/BeamRace/`, `scripts/beamrace/modScript.lua` |
 | `server/main.lua` | the server plugin |
-| `test.sh`, `test.lua` | offline check: the real plugin and two client copies against a fake BeamMP and BeamNG.Earth (needs `luajit`, `lua5.4` and a BeamNG.drive install for its JSON decoder: `BEAMNG_DIR`, default Steam's) |
-| `install.sh` | test, build, install (`BEAMMP_SERVER`) |
+| `test.sh`, `test.lua` | offline check: the real plugin and two client copies against a fake BeamMP and BeamNG.Earth (bash, e.g. Git Bash on Windows; needs `luajit`, `lua5.4` and a BeamNG.drive install for its JSON decoder: `BEAMNG_DIR`, default Steam's on Linux; `LUAJIT`, `LUA54` name other binaries) |
+| `install.sh`, `install.ps1` | build and install (`BEAMMP_SERVER` / `-Server`); the bash one tests first |
 
 Data on the server: `Resources/Server/BeamRace/data.json` (routes, times) and `ghosts/` (the record runs).
 

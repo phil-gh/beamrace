@@ -41,7 +41,13 @@ local function ghostPath(name) return DIR .. '/ghosts/' .. name .. '.json' end
 
 local function say(pid, text) MP.SendChatMessage(pid, '[race] ' .. text) end
 local function fmt(s) return string.format('%d:%06.3f', math.floor(s / 60), s % 60) end
-local function validName(s) return type(s) == 'string' and #s >= 1 and #s <= 24 and s:match('^[%w_%-]+$') ~= nil end
+-- (a route's name is its ghost's file name: none of Windows's device names, which no file may have)
+local DEVICES = { con = true, prn = true, aux = true, nul = true }
+local function validName(s)
+  if not (type(s) == 'string' and #s >= 1 and #s <= 24 and s:match('^[%w_%-]+$')) then return false end
+  local l = s:lower()
+  return not (DEVICES[l] or l:match('^com%d$') or l:match('^lpt%d$'))
+end
 local function num(x, lo, hi) return type(x) == 'number' and x == x and x >= lo and x <= hi end
 local function dist(lat1, lon1, lat2, lon2)
   local k = math.pi / 180

@@ -25,7 +25,11 @@ local function enc(v)
 end
 jsonEncode, jsonDecode = enc, ljson.decode
 Util = { JsonEncode = enc, JsonDecode = ljson.decode }
-FS = { CreateDirectory = function(d) os.execute('mkdir -p ' .. d) end }
+local function mkdirp(d)                -- (Windows's cmd too: its mkdir makes the parents, wants backslashes)
+  if package.config:sub(1, 1) == '\\' then os.execute('mkdir "' .. d:gsub('/', '\\') .. '" 2>nul')
+  else os.execute('mkdir -p "' .. d .. '"') end
+end
+FS = { CreateDirectory = mkdirp }
 
 local fails = 0
 local function check(cond, what) print((cond and 'ok   ' or 'FAIL ') .. what) if not cond then fails = fails + 1 end end
@@ -49,7 +53,7 @@ MP = {
 }
 local function serverEvent(e, ...) return _G[events[e]](...) end
 -- a route saved by the version before spawn points (no v): listed, not raced
-os.execute('mkdir -p Resources/Server/BeamRace')
+mkdirp('Resources/Server/BeamRace')
 local f = io.open('Resources/Server/BeamRace/data.json', 'w')
 f:write(enc({ routes = { old1 = { by = 'X', rev = 1, times = {}, points = { { 50.85, 7.22 }, { 50.86, 7.22 } } } } }))
 f:close()
@@ -179,6 +183,8 @@ for _, x in ipairs(uiState(friend).routes or {}) do if x.name == 'loop-1' then u
 check(ur and ur.name == 'loop-1' and math.abs(ur.spawn[1] - S[1]) < 1e-9 and math.abs(ur.start[1] - A[1]) < 1e-9, 'the route in Friend\'s UI app, with its spawn')
 check(alice:say('hello') == nil, 'plain chat passes through')
 alice:say('/race save ../etc')
+check(last(alice):find('a name of'), 'a path is refused')
+alice:say('/race save COM1')
 check(last(alice):find('a name of'), 'a bad name is refused')
 
 -- Alice starts a race: everyone gets it

@@ -15,3 +15,5 @@ Short record of the work so far (Dec 2026).
    Teleport button (spawn point, facing the line); start / finish lines as line crossings, drawn as see-through gates.
    Routes saved before show as old.
 7. **Repo prep:** paths made configurable, test players renamed, README / AGENTS.md / this file, git repo.
+8. **Windows:** `install.ps1` (zip with `/` paths), route names that are Windows device names refused, test harness
+   runs under Git Bash, LF line endings enforced.
