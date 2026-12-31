@@ -8,7 +8,8 @@ Three ways to build one:
 - gates:  an OSM course relation the GPS cannot drive (raceway, private) or detours on: its own geometry, no GPS route
           in game (gps = false), the gates show the way
 - scenic: a road between anchors, routed by OSRM (kind = scenic: the routes menu's Scenic tab)
-Checkpoints every 600 m, a short lap at least 11, 64 points at most (server/main.lua MAX_GATES).
+Checkpoints every 600 m, a short lap at least 11, 64 points at most (server/main.lua MAX_GATES). A route changed after
+it shipped gets rev=N (above its last): a server replaces its copy then, its times and ghosts with it.
 Course geometry (c) OpenStreetMap contributors, ODbL (the note in presets.json)."""
 import json, math, os, re, sys, time, urllib.error, urllib.parse, urllib.request
 
@@ -28,7 +29,8 @@ ROUTES = [  # name, how, OSM relation or anchors, options
   ('monaco', 'gates', 148194, {}),                    # (the GPS detours: the pit straight is a raceway)
   ('guia', 'gates', 8877949, {}),                     # (the GPS detours on its dual carriageways)
   ('spa', 'gates', 284560, {}),                       # (all raceway)
-  ('grand-canyon', 'scenic', [(36.05232, -112.10556), (36.03912, -111.82958)], {}),       # East Rim Drive, AZ 64
+  # (from past Grand Canyon Village's turning loop: from the village, OSRM turned round 130 m after the start line)
+  ('grand-canyon', 'scenic', [(36.05150, -112.10390), (36.03912, -111.82958)], dict(rev=2)),  # East Rim Drive, AZ 64
   ('stelvio', 'scenic', [(46.6183, 10.5895), (46.5286, 10.4530)], {}),                    # SS38 from Prad
   ('transfagarasan', 'scenic', [(45.762744, 24.571120), (45.605157, 24.615929), (45.48, 24.5928), (45.42, 24.6272),
                                 (45.3663, 24.63797)], {}),                                # DN7C, on its west shore
@@ -171,6 +173,7 @@ def build(name, how, src, o, rels, tags):
     pts, L = points(T, loop, o.get('section'), how == 'scenic')
     r = {'dist': round(L)}
     if how == 'scenic': r['kind'] = 'scenic'
+    if o.get('rev'): r['rev'] = o['rev']
     if how == 'gates':
         r['gps'] = False
         print(f'{name}: {L / 1000:.2f} km, {len(pts) - 3} checkpoints, gates only')
