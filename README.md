@@ -58,14 +58,17 @@ manager afterwards.
 Shared routes, one race at a time for everyone, a scoreboard of the 5 best runs with their ghosts, for BeamNG.Earth on your
 BeamMP server.
 
-**UI app:** Escape → UI apps → add **BeamRace** (category BeamNG.Earth). Pick a route under **Routes** (tabs: your own
-**Custom** routes, the shipped **Road races** and **Scenic** routes, below); the big **Start** button
-and **Teleport** (to its spawn point) mean that one, and someone's start moves everyone to theirs. The main view shows
-your clock, last time and the record, and during a race the standings and **End race**. **Save route** saves the GPS
-route; your own routes are deleted in the list (click twice), the shipped ones cannot be. Above 20 km/h the app fades out (in a race the clock stays) and
-comes back below 15 km/h. The ghost button cycles **car → box → off**. In **Routes**, **›** opens a route's details:
-its scoreboard (the 5 best runs, a driver may hold several), each run with **▶** to replay it (below), and **Replays
-for everyone**, which makes it a replay everyone watches.
+**UI app:** Escape → UI apps → add **BeamRace** (category BeamNG.Earth). **Routes** opens the route overview over almost
+the whole screen: the list (tabs: your own **Custom** routes, the shipped **Road races** and **Scenic** routes, below),
+and for the route clicked its map, description, length and scoreboard (the 5 best runs, a driver may hold several),
+each run with **▶** to replay it (below; **Replays for everyone** makes it a replay everyone watches). **Pick** makes it
+the route of the app's big **Start** button, **START** races it at once, **Teleport** goes to its spawn point; your own
+routes are described (500 characters; only their creator) and deleted (click twice) there, the shipped ones are fixed.
+✕ or Esc closes it, so do a start, a replay and driving off. The map is BeamNG.Earth's world map; the line is the road
+the GPS planned when the route was saved (a route saved before that: its stops joined straight, until saved again).
+The main view shows your clock, last time and the record, and during a race the standings and **End race**. Someone's
+start moves everyone to their route. **Save route** saves the GPS route. Above 20 km/h the app fades out (in a race the
+clock stays) and comes back below 15 km/h. The ghost button cycles **car → box → off**.
 
 Or in chat:
 
@@ -98,7 +101,7 @@ Or in chat:
 - Routes saved before spawn points show as "old": save them again. Times from before the standing start at GO are
   dropped when the server first loads them (the routes stay).
 - Times are kept per player name; a BeamMP guest gets a new name every session.
-- Saving a route again under the same name replaces it and clears its times.
+- Saving a route again under the same name replaces it and clears its times (its description stays).
 
 **Shipped routes:** `server/presets.json` holds routes that come with BeamRace, added to a server when missing; they
 cannot be deleted or overwritten by players. One BeamRace corrects comes with a higher `rev` and replaces the server's

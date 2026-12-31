@@ -9,6 +9,7 @@ local function enc(v)
   local t = type(v)
   if t == 'string' then
     return '"' .. v:gsub('[%c"\\]', function(c)
+      if c == '\n' then return '\\n' elseif c == '\r' then return '\\r' end      -- (ljson reads no \u escapes)
       return (c == '"' or c == '\\') and '\\' .. c or string.format('\\u%04x', c:byte())
     end) .. '"'
   end
@@ -33,7 +34,12 @@ FS = { CreateDirectory = mkdirp }
 
 local fails = 0
 local function check(cond, what) print((cond and 'ok   ' or 'FAIL ') .. what) if not cond then fails = fails + 1 end end
-local function readJson(path) return jsonDecode(io.open(path):read('*a')) end
+local function readJson(path)      -- (closed at once: on Windows the server cannot replace a file still open)
+  local f = io.open(path)
+  local t = f:read('*a')
+  f:close()
+  return jsonDecode(t)
+end
 local function routes() return readJson('Resources/Server/BeamRace/data.json').routes end
 
 -- the fake BeamMP server
@@ -85,7 +91,7 @@ local function newClient(pid, name, lat, lon)
     pose = function() return { lat = c.lat, lon = c.lon, alt = 100, heading = c.hdg, speed = c.speed } end,
     teleport = function(la, lo) c.lat, c.lon, c.speed, c.teleported = la, lo, 0, true return true end,
     gps = function() return c.gpsState end,
-    gpsRoute = function() return c.gpsState and { dist = 2000 } end,
+    gpsRoute = function() return c.gpsState and { dist = 2000, points = c.road } end,
     gpsSetRoute = function(pts)
       c.gpsSet = pts
       local w = {}
@@ -649,7 +655,7 @@ f = io.open('Resources/Server/BeamRace/ghosts/loop-1.json', 'w') f:write(enc({ b
 -- a shipped route changed by BeamRace (a higher rev) replaces our copy and its times; one not changed keeps them
 check(next(routes()['ring-x'].times) and next(routes()['long-gps'].times), '(times on the shipped routes before)')
 f = io.open('Resources/Server/BeamRace/presets.json', 'w')
-f:write(enc({ routes = { ['ring-x'] = { points = RING, dist = 1600, gps = false, rev = 2 }, ['long-gps'] = { points = LONG },
+f:write(enc({ routes = { ['ring-x'] = { title = 'Ring X', points = RING, dist = 1600, gps = false, rev = 2, desc = 'a ring', line = { RING[2], RING[4], RING[7] } }, ['long-gps'] = { points = LONG },
   ['loop-1'] = { points = RING, rev = 9 } } }))
 f:close()
 dofile(SRC .. '/server/main.lua')
@@ -716,6 +722,60 @@ check(reloads == was + 1 and uiState(d).race == nil and uiState(d).routes[1].nam
 mtime, broken = 3, true
 devFrames(1)
 check(reloads == was + 1 and uiState(d).routes[1].name == 'dev-1', 'dev: a file that does not compile: the old one stays')
+
+-- the route overview: its road line, its stops and its description
+do
+  local got = {}
+  alice.env.guihooks.trigger = function(n, d) alice.ui[n] = d got[n] = d end
+  local function info(c, name) c.ui.BeamRaceInfo = nil c.M.ui('info', name) return c.ui.BeamRaceInfo end
+  local i = info(alice, 'ring-x')
+  local title
+  alice.M.ui('refresh')
+  for _, x in ipairs(uiState(alice).routes) do if x.name == 'ring-x' then title = x.title end end
+  check(title == 'Ring X', 'a shipped route shows its title')
+  check(i and i.desc == 'a ring' and #i.line == 3 and #i.stops == 6 and not i.mine, 'a shipped route: its own line and description')
+  alice.M.ui('desc', { name = 'ring-x', desc = 'mine now' })
+  check(info(alice, 'ring-x').desc == 'a ring', 'a shipped route keeps its description')
+
+  -- saved from map stops: the whole route planned, the road line cut to start .. finish
+  alice.M.ui('stop')
+  friend.env.guihooks.trigger = function(n, d) friend.ui[n] = d end
+  alice.gpsState = gpsStops({ S, A, B, A })
+  local mid = { (A[1] + B[1]) / 2, A[2] + 0.002 }
+  alice.road = { { S[1] - 0.001, S[2] }, S, A, mid, B, { mid[1], A[2] - 0.002 }, A, { A[1] - 0.001, A[2] } }
+  alice.M.ui('save', 'desc-1')
+  i = info(alice, 'desc-1')
+  check(i and #i.line == #i.stops and i.mine, 'before the GPS has planned it: the stops joined straight')
+  for _ = 1, 3 * 30 do alice.M.onUpdate(1 / 30, 1 / 30) end
+  i = info(alice, 'desc-1')
+  check(i and #i.line == 5 and math.abs(i.line[1][1] - A[1]) < 1e-9 and math.abs(i.line[5][1] - A[1]) < 1e-9,
+    'the road line stored, from the start line to the finish: ' .. tostring(i and #i.line))
+  alice.road = nil
+
+  alice.M.ui('desc', { name = 'desc-1', desc = '  twisty\r\nand fast  ' })
+  check(info(alice, 'desc-1').desc == 'twisty\nand fast', 'the creator describes it: ' .. tostring(info(alice, 'desc-1').desc))
+  check(info(friend, 'desc-1').desc == 'twisty\nand fast' and not info(friend, 'desc-1').mine, 'others read it')
+  friend.M.ui('desc', { name = 'desc-1', desc = 'hijacked' })
+  alice.M.ui('desc', { name = 'desc-1', desc = string.rep('\195\164', 501) })
+  check(info(alice, 'desc-1').desc == 'twisty\nand fast', 'not by others, nor past 500 characters')
+  alice.M.ui('desc', { name = 'desc-1', desc = string.rep('\195\164', 500) })
+  check(#info(alice, 'desc-1').desc == 1000, '500 characters, umlauts counting once')
+  alice.gpsState = gpsStops({ S, A, B, A })
+  alice.M.ui('save', 'desc-1')
+  check(#info(alice, 'desc-1').desc == 1000 and #routes()['desc-1'].top == 0, 'saved again: the description kept')
+
+  -- the map's tiles: BeamNG.Earth's world map
+  check(next(alice.M.tiles({ { 3, 4, 2 } })) == nil, 'no BeamNG.Earth map: no tiles')
+  alice.env.beamngEarth_settings = { mapTiles = function(l) return { l[1][4] .. '/3/4/2' } end,
+    mapTilePath = function(layer, z, x, y) return '/temp/' .. layer .. '/' .. z .. '/' .. x .. '/' .. y .. '.jpg' end }
+  check(alice.M.tiles({ { 3, 4, 2 }, { 3, 5, 2 } })['3/4/2'] == '/temp/map/3/4/2.jpg', 'tiles that are there: their files')
+end
+
+do      -- (BeamNG's JSON decoder reads no \u escapes: the shipped texts are plain UTF-8)
+  local f = io.open(SRC .. '/server/presets.json', 'rb')
+  check(not f:read('*a'):find('\\u%x%x%x%x'), 'presets.json: no \\u escapes')
+  f:close()
+end
 
 print(fails == 0 and 'ALL PASS' or (fails .. ' FAILED'))
 os.exit(fails == 0 and 0 or 1)

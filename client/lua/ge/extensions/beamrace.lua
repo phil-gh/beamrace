@@ -109,6 +109,11 @@ local function crossed(gt, p0, p)
   return x0 * gt[3] + y0 * gt[4] < 0 and x1 * gt[3] + y1 * gt[4] >= 0 and math.abs(y1 * gt[3] - x1 * gt[4]) <= GATE_W / 2
 end
 
+local function title(name)         -- a shipped route's title, else its name
+  for _, r in ipairs(server.routes or {}) do if r.name == name and r.title then return r.title end end
+  return name
+end
+
 -- mid screen: drawn with imgui, so it shows without the UI app ---------------------------------------------------------
 
 local function flash(text, seconds, scale, diff, by)
@@ -159,11 +164,27 @@ local function pushClock()
   end
 end
 
--- the app's buttons: refresh, select NAME, ghost (cycle car / box / off), teleport NAME, save NAME, start NAME, delete NAME, stop
+-- the map tiles of the app's route overview, from BeamNG.Earth's world map (files its server writes; the UI loads no web
+-- page itself): list { { z, x, y } }, returns { "z/x/y" = the tile's file } for those there, asks for the others
+function M.tiles(list)
+  local s, out = g('beamngEarth_settings'), {}
+  if not (s and s.mapTiles and s.mapTilePath and type(list) == 'table') then return out end
+  local want = {}
+  for i, q in ipairs(list) do want[i] = { q[1], q[2], q[3], 'map' } end
+  for _, key in ipairs(s.mapTiles(want)) do
+    local z, x, y = key:match('^map/(%d+)/(%d+)/(%d+)$')
+    if z then out[z .. '/' .. x .. '/' .. y] = s.mapTilePath('map', tonumber(z), tonumber(x), tonumber(y)) end
+  end
+  return out
+end
+
+-- the app's buttons: info NAME, desc { name, desc }, refresh, select NAME, ghost (cycle car / box / off), teleport NAME, save NAME, start NAME, delete NAME, stop
 function M.ui(cmd, arg)
   if cmd == 'refresh' then
     pushUi()
     send('brcCmd', { c = 'state' })
+  elseif cmd == 'desc' then
+    send('brcDesc', arg)
   elseif cmd == 'select' then
     selected = arg
     pushUi()
@@ -553,6 +574,59 @@ end
 -- events from the server -----------------------------------------------------------------------------------------
 
 local STOPS = 'stop 1 the spawn point, stop 2 the start line, more stops checkpoints, the destination the finish'
+-- the road line of the route just saved, for the app's map: the GPS's route, cut to start line .. finish, once it passes
+-- every stop in order (a map-stops route is planned to its next stop only: onSave has the whole one planned)
+local lineJob = nil      -- { name, stops = { { lat, lon }... } from the start line, left (s), wait }
+local LINE_MAX = 400     -- points (the server's)
+local function thin(pl, tol)             -- Douglas-Peucker: the points farther than tol m off the line kept
+  local keep, todo = { [1] = true, [#pl] = true }, { { 1, #pl } }
+  while #todo > 0 do
+    local s = table.remove(todo)
+    local a, b, far, at = pl[s[1]], pl[s[2]], tol, nil
+    local bx, by = enu(a[1], a[2], b[1], b[2])
+    for i = s[1] + 1, s[2] - 1 do
+      local x, y = enu(a[1], a[2], pl[i][1], pl[i][2])
+      local k = math.max(0, math.min(1, (x * bx + y * by) / math.max(bx * bx + by * by, 1e-9)))
+      local d = math.sqrt((x - k * bx) ^ 2 + (y - k * by) ^ 2)
+      if d > far then far, at = d, i end
+    end
+    if at then keep[at] = true todo[#todo + 1], todo[#todo + 2] = { s[1], at }, { at, s[2] } end
+  end
+  local out = {}
+  for i = 1, #pl do if keep[i] then out[#out + 1] = pl[i] end end
+  return out
+end
+local function roadLine(pl, stops)       -- the part of pl through the stops in order, or nil
+  local from, i, first = 1, 1, nil
+  for _, st in ipairs(stops) do
+    local best, bd = nil, 60
+    for k = from, #pl do
+      local d = dist(pl[k][1], pl[k][2], st[1], st[2])
+      if d < bd then best, bd = k, d elseif best and d > 120 then break end   -- (the first pass, not a later lap's)
+    end
+    if not best then return end
+    from, first = best, first or best
+  end
+  local cut = {}
+  for k = first, from do cut[#cut + 1] = { pl[k][1], pl[k][2] } end
+  if #cut < 2 then return end
+  local tol, out = 4, nil
+  repeat out, tol = thin(cut, tol), tol * 2 until #out <= LINE_MAX
+  return out
+end
+local function lineStep(a, dtReal)
+  local j = lineJob
+  j.left, j.wait = j.left - dtReal, j.wait - dtReal
+  if j.left <= 0 then lineJob = nil return end
+  if j.wait > 0 then return end
+  j.wait = 1
+  local r = a and a.gpsRoute and a.gpsRoute()
+  local line = r and r.points and roadLine(r.points, j.stops)
+  if not line then return end
+  lineJob = nil
+  send('brcLine', { name = j.name, line = line, dist = r.dist })
+end
+
 local function onSave(name)            -- a route from the GPS's stops (STOPS)
   local a = api()
   local gp = a and a.ready() and a.gps()
@@ -565,6 +639,13 @@ local function onSave(name)            -- a route from the GPS's stops (STOPS)
   local r = a.gpsRoute and a.gpsRoute()
   selected = name
   send('brcRoute', { name = name, points = pts, dist = not gp.queue and r and r.dist or nil })
+  local stops, plan = {}, {}
+  for i, p in ipairs(pts) do
+    plan[i] = { lat = p[1], lon = p[2] }
+    if i > 1 then stops[#stops + 1] = p end
+  end
+  if gp.queue then a.gpsSetRoute(plan) end
+  lineJob = { name = name, stops = stops, left = 30, wait = 1 }
 end
 
 local function onLoad(data)
@@ -676,6 +757,11 @@ local function onState(data)
   pushUi()
 end
 
+local function onInfo(data)
+  local d, gh = jsonDecode(data), g('guihooks')
+  if gh and type(d) == 'table' then gh.trigger('BeamRaceInfo', d) end
+end
+
 local function register()
   local add = g('AddEventHandler')
   if not add then return end
@@ -688,6 +774,7 @@ local function register()
   add('brcGhostToggle', onGhostToggle, 'beamrace')
   add('brcState', onState, 'beamrace')
   add('brcReplay', onReplay, 'beamrace')
+  add('brcInfo', onInfo, 'beamrace')
   send('brcCmd', { c = 'hello' })
 end
 
@@ -864,6 +951,7 @@ function M.onUpdate(dtReal, dtSim)
   hookBeamMP()
   clock = clock + dtSim
   local a = api()
+  if lineJob then lineStep(a, dtReal) end
   local p = a and a.ready() and a.pose()
   if not (p and p.camera) then drawBanner(dtReal) end
   if faceT then
@@ -908,7 +996,7 @@ function M.onUpdate(dtReal, dtSim)
     clockT = clockT - dtReal
     if clockT <= 0 then
       clockT = 0.1
-      msg(route.name .. '  ' .. fmt(t), 1, 'beamraceClock')
+      msg(title(route.name) .. '  ' .. fmt(t), 1, 'beamraceClock')
       pushClock()
     end
   end
