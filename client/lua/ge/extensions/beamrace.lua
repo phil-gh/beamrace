@@ -16,7 +16,10 @@ local FAR = 300          -- m: farther off, BeamNG.Earth loads the world there f
 local SETTLE = 2         -- s the roads must have stayed loaded before we report ready
 local COUNT = 3          -- s of countdown
 local GATE_W = 24        -- m: the start / finish line's width (a crossing counts within it)
-local GATE_H = 4         -- m: the drawn gate's height
+local FLAG = '/levels/west_coast_usa/art/shapes/objects/featherflag_beamng.dae'   -- (the game's own, 7.5 m)
+local FLAG_SCALE = 0.6
+local FLAG_OFF = 6       -- m: a flag this far beside the gate's point where the game knows no road there
+local GATE_H = 4         -- m: a see-through gate's height (the flags off)
 local GATE_COLOR = { start = { 0.2, 1, 0.3, 0.2 }, finish = { 1, 0.25, 0.2, 0.2 },   -- (80 % transparent)
   cp = { 1, 0.85, 0.1, 0.12 } }
 local CP_AHEAD = 2       -- the next checkpoints drawn as gates
@@ -41,6 +44,7 @@ local route              -- { name, rev, points = { { lat, lon }... }, cut, gSta
 local state = 'idle'     -- idle | loading (lined up, held) | countdown | running | done (till the next start)
 local t, nextCp, splits, samples, clockT = 0, 3, {}, {}, 0
 local grid = {}            -- the start under way: { needTp, placed, sent, go, wait, settled, hold, count, n }
+local passed = nil         -- the checkpoint just counted (R m before it): its flags stay till we are past them
 local driven, prevP = 0, nil   -- m driven this run (the GPS knows a map-stops route only to the next stop); last pose
 local face, faceT, tuneT = nil, nil, 0   -- teleport to a spawn point: then turn to the start line; finish-line tuning
 local ghost, ghostIn = nil, nil   -- ghost: { by, t, splits, s = { { lat, lon, alt, hdg }... }, car, rs (its resets) }
@@ -58,6 +62,7 @@ local resets = {}        -- s into the run our car was reset (a crash, recovery)
 -- car id we entered), ghosted (for everyone: the parked cars' ids made pass-through, see updateReplay), ghostT }
 local replay = nil
 local replayAll = false  -- the app's option: replays for everyone
+local useFlags = true    -- the app's option: gates as feather flags, else see-through boxes
 local clock = 0          -- s of sim time (the ghost car's packet clock)
 local banner = nil       -- the big text mid screen: { text, left (s), scale, diff (s to the ghost), by }
 -- real-car recording: BeamMP's latest position packet of our car, our inputs, the run's samples
@@ -109,6 +114,11 @@ local function crossed(gt, p0, p)
   return x0 * gt[3] + y0 * gt[4] < 0 and x1 * gt[3] + y1 * gt[4] >= 0 and math.abs(y1 * gt[3] - x1 * gt[4]) <= GATE_W / 2
 end
 
+local function title(name)         -- a shipped route's title, else its name
+  for _, r in ipairs(server.routes or {}) do if r.name == name and r.title then return r.title end end
+  return name
+end
+
 -- mid screen: drawn with imgui, so it shows without the UI app ---------------------------------------------------------
 
 local function flash(text, seconds, scale, diff, by)
@@ -150,7 +160,7 @@ local function pushUi()
   end
   gh.trigger('BeamRaceState', { routes = server.routes or {}, race = server.race, mode = ghostMode,
     me = cfg and cfg.getNickname and cfg.getNickname() or '', state = state, route = route and route.name,
-    selected = selected, last = last, finished = finished, replay = replay and replay.name, everyone = replayAll })
+    selected = selected, last = last, finished = finished, replay = replay and replay.name, everyone = replayAll, flags = useFlags })
 end
 local function pushClock()
   local gh = g('guihooks')
@@ -159,16 +169,35 @@ local function pushClock()
   end
 end
 
--- the app's buttons: refresh, select NAME, ghost (cycle car / box / off), teleport NAME, save NAME, start NAME, delete NAME, stop
+-- the map tiles of the app's route overview, from BeamNG.Earth's world map (files its server writes; the UI loads no web
+-- page itself): list { { z, x, y } }, returns { "z/x/y" = the tile's file } for those there, asks for the others
+function M.tiles(list)
+  local s, out = g('beamngEarth_settings'), {}
+  if not (s and s.mapTiles and s.mapTilePath and type(list) == 'table') then return out end
+  local want = {}
+  for i, q in ipairs(list) do want[i] = { q[1], q[2], q[3], 'map' } end
+  for _, key in ipairs(s.mapTiles(want)) do
+    local z, x, y = key:match('^map/(%d+)/(%d+)/(%d+)$')
+    if z then out[z .. '/' .. x .. '/' .. y] = s.mapTilePath('map', tonumber(z), tonumber(x), tonumber(y)) end
+  end
+  return out
+end
+
+-- the app's buttons: info NAME, desc { name, desc }, refresh, select NAME, ghost (cycle car / box / off), teleport NAME, save NAME, start NAME, delete NAME, stop
 function M.ui(cmd, arg)
   if cmd == 'refresh' then
     pushUi()
     send('brcCmd', { c = 'state' })
+  elseif cmd == 'desc' then
+    send('brcDesc', arg)
   elseif cmd == 'select' then
     selected = arg
     pushUi()
   elseif cmd == 'ghost' then
     ghostMode = MODES[ghostMode]
+    pushUi()
+  elseif cmd == 'flags' then
+    useFlags = not useFlags
     pushUi()
   elseif cmd == 'everyone' then             -- (the option: a replay for everyone)
     replayAll = not replayAll
@@ -496,6 +525,7 @@ local function go()
   freeze(false)
   state, t, nextCp, splits, samples, clockT, driven, prevP = 'running', 0, 3, {}, {}, 0, 0, nil
   carS, carI, carLast, carBad, bucket, resets = {}, { { 0, {} } }, nil, false, nil, {}
+  passed = nil
   for k, v in pairs(inputs) do carI[1][2][k] = v end     -- (the inputs as they are: BeamMP sends only changes)
   carVeh = spawnInfo()
   send('brcProgress', { route = route.name, rev = route.rev, id = route.id, cp = 0, t = 0 })
@@ -553,6 +583,59 @@ end
 -- events from the server -----------------------------------------------------------------------------------------
 
 local STOPS = 'stop 1 the spawn point, stop 2 the start line, more stops checkpoints, the destination the finish'
+-- the road line of the route just saved, for the app's map: the GPS's route, cut to start line .. finish, once it passes
+-- every stop in order (a map-stops route is planned to its next stop only: onSave has the whole one planned)
+local lineJob = nil      -- { name, stops = { { lat, lon }... } from the start line, left (s), wait }
+local LINE_MAX = 400     -- points (the server's)
+local function thin(pl, tol)             -- Douglas-Peucker: the points farther than tol m off the line kept
+  local keep, todo = { [1] = true, [#pl] = true }, { { 1, #pl } }
+  while #todo > 0 do
+    local s = table.remove(todo)
+    local a, b, far, at = pl[s[1]], pl[s[2]], tol, nil
+    local bx, by = enu(a[1], a[2], b[1], b[2])
+    for i = s[1] + 1, s[2] - 1 do
+      local x, y = enu(a[1], a[2], pl[i][1], pl[i][2])
+      local k = math.max(0, math.min(1, (x * bx + y * by) / math.max(bx * bx + by * by, 1e-9)))
+      local d = math.sqrt((x - k * bx) ^ 2 + (y - k * by) ^ 2)
+      if d > far then far, at = d, i end
+    end
+    if at then keep[at] = true todo[#todo + 1], todo[#todo + 2] = { s[1], at }, { at, s[2] } end
+  end
+  local out = {}
+  for i = 1, #pl do if keep[i] then out[#out + 1] = pl[i] end end
+  return out
+end
+local function roadLine(pl, stops)       -- the part of pl through the stops in order, or nil
+  local from, i, first = 1, 1, nil
+  for _, st in ipairs(stops) do
+    local best, bd = nil, 60
+    for k = from, #pl do
+      local d = dist(pl[k][1], pl[k][2], st[1], st[2])
+      if d < bd then best, bd = k, d elseif best and d > 120 then break end   -- (the first pass, not a later lap's)
+    end
+    if not best then return end
+    from, first = best, first or best
+  end
+  local cut = {}
+  for k = first, from do cut[#cut + 1] = { pl[k][1], pl[k][2] } end
+  if #cut < 2 then return end
+  local tol, out = 4, nil
+  repeat out, tol = thin(cut, tol), tol * 2 until #out <= LINE_MAX
+  return out
+end
+local function lineStep(a, dtReal)
+  local j = lineJob
+  j.left, j.wait = j.left - dtReal, j.wait - dtReal
+  if j.left <= 0 then lineJob = nil return end
+  if j.wait > 0 then return end
+  j.wait = 1
+  local r = a and a.gpsRoute and a.gpsRoute()
+  local line = r and r.points and roadLine(r.points, j.stops)
+  if not line then return end
+  lineJob = nil
+  send('brcLine', { name = j.name, line = line, dist = r.dist })
+end
+
 local function onSave(name)            -- a route from the GPS's stops (STOPS)
   local a = api()
   local gp = a and a.ready() and a.gps()
@@ -565,6 +648,13 @@ local function onSave(name)            -- a route from the GPS's stops (STOPS)
   local r = a.gpsRoute and a.gpsRoute()
   selected = name
   send('brcRoute', { name = name, points = pts, dist = not gp.queue and r and r.dist or nil })
+  local stops, plan = {}, {}
+  for i, p in ipairs(pts) do
+    plan[i] = { lat = p[1], lon = p[2] }
+    if i > 1 then stops[#stops + 1] = p end
+  end
+  if gp.queue then a.gpsSetRoute(plan) end
+  lineJob = { name = name, stops = stops, left = 30, wait = 1 }
 end
 
 local function onLoad(data)
@@ -676,6 +766,11 @@ local function onState(data)
   pushUi()
 end
 
+local function onInfo(data)
+  local d, gh = jsonDecode(data), g('guihooks')
+  if gh and type(d) == 'table' then gh.trigger('BeamRaceInfo', d) end
+end
+
 local function register()
   local add = g('AddEventHandler')
   if not add then return end
@@ -688,6 +783,7 @@ local function register()
   add('brcGhostToggle', onGhostToggle, 'beamrace')
   add('brcState', onState, 'beamrace')
   add('brcReplay', onReplay, 'beamrace')
+  add('brcInfo', onInfo, 'beamrace')
   send('brcCmd', { c = 'hello' })
 end
 
@@ -736,22 +832,68 @@ local function drawGhost(a, gt)
     ColorF(1, 1, 1, 1), true, false, ColorI(0, 0, 0, 160))
 end
 
-local function drawGate(a, gt, label, p, kind)
+-- a gate: feather flags at both roadsides (scenery: no collision) or a see-through box, and its name over the road
+local flags = {}         -- key -> { obj, x, y, z, seen }
+local function dropFlags(all)          -- those not drawn this frame, or all
+  for key, f in pairs(flags) do
+    if all or not f.seen then f.obj:delete() flags[key] = nil else f.seen = false end
+  end
+end
+local function placeFlag(key, x, y, z, dx, dy)
+  local create, quat = g('createObject'), g('quatFromDir')
+  if not (create and quat) then return end
+  local f = flags[key]
+  if not f then
+    local o = create('TSStatic')
+    o:setField('shapeName', 0, FLAG)
+    o:setField('collisionType', 0, 'None')
+    o:setField('decalType', 0, 'None')
+    o.canSave = false
+    o:setScale(vec3(FLAG_SCALE, FLAG_SCALE, FLAG_SCALE))
+    o:registerObject('')
+    f = { obj = o }
+    flags[key] = f
+  end
+  f.seen = true
+  if f.x and math.abs(f.x - x) + math.abs(f.y - y) + math.abs(f.z - z) < 0.1 then return end   -- (ground loaded, a rebase)
+  f.x, f.y, f.z = x, y, z
+  local q = quat(vec3(dx, dy, 0), vec3(0, 0, 1))
+  f.obj:setPosRot(x, y, z, q.x, q.y, q.z, q.w)
+end
+local function roadHalf(x, y, z)       -- m: half the road's width there
+  local m = g('map')
+  local n, _, d = nil, nil, nil
+  if m and m.findClosestRoad then n, _, d = m.findClosestRoad(vec3(x, y, z)) end
+  local node = n and d < 10 and m.getMap().nodes[n]
+  return node and node.radius + 0.5 or FLAG_OFF
+end
+local function drawGate(a, gt, label, p, pairsN)
   local x, y = a.toGame(gt[1], gt[2], 0)
   if not x then return end
-  local z = (a.groundHeight and a.groundHeight(x, y)) or p.z or 0
+  local function ground(px, py) return (a.groundHeight and a.groundHeight(px, py)) or p.z or 0 end
+  local z, ux, uy = ground(x, y), gt[3], gt[4]
   -- ponytail: east / north taken as the game frame's (as drawGhost), the line turns ~1 deg per 50 km off the origin
-  local dx, dy, c = gt[3] * 0.5, gt[4] * 0.5, GATE_COLOR[kind or label]
-  z = z + GATE_H / 2
-  pcall(debugDrawer.drawSquarePrism, debugDrawer, vec3(x - dx, y - dy, z), vec3(x + dx, y + dy, z),
-    Point2F(GATE_H, GATE_W), Point2F(GATE_H, GATE_W), ColorF(c[1], c[2], c[3], c[4]))
-  pcall(debugDrawer.drawTextAdvanced, debugDrawer, vec3(x, y, z + GATE_H / 2 + 0.5), String(label:upper()),
+  if not useFlags then
+    local dx, dy = ux * 0.5, uy * 0.5
+    local k = GATE_COLOR[label == 'finish' and 'finish' or pairsN and 'start' or 'cp']
+    pcall(debugDrawer.drawSquarePrism, debugDrawer, vec3(x - dx, y - dy, z + GATE_H / 2), vec3(x + dx, y + dy, z + GATE_H / 2),
+      Point2F(GATE_H, GATE_W), Point2F(GATE_H, GATE_W), ColorF(k[1], k[2], k[3], k[4]))
+  end
+  local half = useFlags and roadHalf(x, y, z)
+  for i = 1, useFlags and (pairsN or 1) or 0 do
+    local along = (i - ((pairsN or 1) + 1) / 2) * 2
+    for _, side in ipairs({ -1, 1 }) do
+      local fx, fy = x + ux * along - uy * half * side, y + uy * along + ux * half * side
+      placeFlag(string.format('%s %.6f %.6f %d %d', label, gt[1], gt[2], i, side), fx, fy, ground(fx, fy), ux, uy)
+    end
+  end
+  pcall(debugDrawer.drawTextAdvanced, debugDrawer, vec3(x, y, z + 5), String(label:upper()),
     ColorF(1, 1, 1, 1), true, false, ColorI(0, 0, 0, 160))
 end
 
 local function drawGates(a, gs, gf, p)     -- (a loop's one line: one gate)
-  drawGate(a, gs, gs == gf and 'start / finish' or 'start', p, 'start')
-  if gf ~= gs then drawGate(a, gf, 'finish', p) end
+  drawGate(a, gs, gs == gf and 'start / finish' or 'start', p, 3)
+  if gf ~= gs then drawGate(a, gf, 'finish', p, 3) end
 end
 
 -- the finish line across the road the GPS planned into it (gpsSetRoute plans the whole route at once), once it has
@@ -864,6 +1006,7 @@ function M.onUpdate(dtReal, dtSim)
   hookBeamMP()
   clock = clock + dtSim
   local a = api()
+  if lineJob then lineStep(a, dtReal) end
   local p = a and a.ready() and a.pose()
   if not (p and p.camera) then drawBanner(dtReal) end
   if faceT then
@@ -872,7 +1015,11 @@ function M.onUpdate(dtReal, dtSim)
   end
   if held() then updateStart(a, dtReal) end
   if replay then updateReplay(a, p, dtSim) end
-  if state == 'idle' or not p or p.camera then return end
+  if state == 'idle' and not replay then dropFlags(true) end
+  if state == 'idle' or not p or p.camera then
+    if replay and p then dropFlags() end
+    return
+  end
   local p0 = prevP or p
   prevP = p
   local pts = route.points
@@ -902,26 +1049,34 @@ function M.onUpdate(dtReal, dtSim)
       flash(string.format('CP %d/%d  %s', nextCp - 2, #pts - 3, fmt(t)), 2, 3, vsGhost(#splits, t))
       sound('Missions>Checkpoint')
       progress(#splits, t)
+      passed = nextCp
       nextCp = nextCp + 1
       if #pts - 1 > GPS_STOPS and (nextCp - 2) % (GPS_STOPS / 2) == 0 then setGps() end   -- (the window moved on)
     end
     clockT = clockT - dtReal
     if clockT <= 0 then
       clockT = 0.1
-      msg(route.name .. '  ' .. fmt(t), 1, 'beamraceClock')
+      msg(title(route.name) .. '  ' .. fmt(t), 1, 'beamraceClock')
       pushClock()
     end
   end
 
   if a.rebasing and a.rebasing() then return end
   drawGates(a, route.gStart, route.gFin, p)
+  local gt = passed and route.gCp[passed]
+  if gt then
+    local x, y = enu(gt[1], gt[2], p.lat, p.lon)
+    if x * gt[3] + y * gt[4] > 10 or dist(p.lat, p.lon, gt[1], gt[2]) > 2 * R then passed = nil
+    else drawGate(a, gt, 'CP ' .. (passed - 2), p) end
+  end
   if state ~= 'done' then                           -- (the next checkpoints: from the first till GO)
     local nx = state == 'running' and nextCp or 3
-    for i = nx, math.min(nx + CP_AHEAD - 1, #route.points - 1) do drawGate(a, route.gCp[i], 'CP ' .. (i - 2), p, 'cp') end
+    for i = nx, math.min(nx + CP_AHEAD - 1, #route.points - 1) do drawGate(a, route.gCp[i], 'CP ' .. (i - 2), p) end
   end
   local gt = (state == 'running' or state == 'done') and t or 0
   if ghost then carUpdate(a, p, gt, dtReal, held()) end            -- (held: parked over the grid, see CAR_PARK)
   if ghost and (ghostMode == 'box' or ghostMode == 'car' and (not gc.spawned or gc.parked)) then drawGhost(a, gt) end
+  dropFlags()
 end
 
 function M.onVehicleResetted(id)          -- (our car reset during a run: R, recovery, after a crash)
@@ -945,6 +1100,7 @@ function M.onBeamNGEarthTeleported()
 end
 
 function M.onExtensionUnloaded()
+  dropFlags(true)
   endReplay(true)
   carDespawn()
   if held() then freeze(false) end

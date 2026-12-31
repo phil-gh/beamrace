@@ -11,12 +11,15 @@ local R = 25                     -- m: the client's checkpoint radius
 local SPAWN_MAX = 200            -- m: the spawn point at most this far from the start line
 local LOAD_MAX = 30              -- s: the countdown starts then, ready or not
 local RUN_KEEP = 20              -- s: a run going longer is not thrown away by someone else's start
+local MAX_LINE = 400             -- points of a route's road line, for the app's map
+local DESC_MAX = 500             -- characters of a route's description
 local TOP = 5                    -- runs on a route's scoreboard, each with its ghost (a driver may hold several)
 local TIMING = 2                 -- times are from a standing start at GO (older ones ran from the start line: dropped)
 -- a route's points: spawn point, start line, checkpoints..., finish line (v = 2; a route saved before has no spawn
 -- point and is not raced: save it again)
 
 local db = { routes = {}, timing = TIMING }
+local shipped = {}               -- name -> { title, line, desc } of presets.json (never in data.json: an update changes them)
 local pending = {}               -- pid -> the ghost being received { id, n, parts, got }
 local active = nil               -- the race on now: { id, name, rev, by, waiting = { [pid] }, deadline, runs = {
 local starts = 0                 --   [player] = { cp, t, run, best } } }
@@ -83,7 +86,7 @@ local function stateMsg()
   for name, r in pairs(db.routes) do
     local v2, top = r.v == 2, {}
     for i, e in ipairs(r.top) do top[i] = { by = e.by, t = e.t, date = e.date } end
-    routes[#routes + 1] = { name = name, rev = r.rev, by = r.by, cps = #r.points - 3, dist = r.dist, old = not v2,
+    routes[#routes + 1] = { name = name, title = r.kind and shipped[name] and shipped[name].title, rev = r.rev, by = r.by, cps = #r.points - 3, dist = r.dist, old = not v2,
       spawn = v2 and r.points[1] or nil, start = v2 and r.points[2] or nil,
       best = r.best and { by = r.best.by, t = r.best.t }, kind = r.kind, top = top }
   end
@@ -103,6 +106,51 @@ local function stateMsg()
   return encode({ routes = routes, race = race })
 end
 local function broadcast(pid) MP.TriggerClientEvent(pid or -1, 'brcState', stateMsg()) end
+
+-- what the app's route overview shows of one route, asked for one at a time (too big for every brcState): its road line
+-- (none stored: the stops joined straight), the stops from the start line on, its description, whether pid may edit it
+local function sendInfo(pid, name)
+  local r = db.routes[name]
+  if not r then return end
+  local own = r.kind and shipped[name] or r
+  local stops = {}
+  for i = r.v == 2 and 2 or 1, #r.points do stops[#stops + 1] = r.points[i] end
+  MP.TriggerClientEvent(pid, 'brcInfo', encode({ name = name, rev = r.rev, stops = stops, line = own.line or stops,
+    desc = own.desc or '', mine = not r.kind and r.by == MP.GetPlayerName(pid) }))
+end
+
+-- the description, by the route's creator
+local function onDesc(pid, d)
+  local r = d and type(d.name) == 'string' and db.routes[d.name]
+  if not (r and type(d.desc) == 'string' and #d.desc <= DESC_MAX * 4) then return end
+  if r.kind or r.by ~= MP.GetPlayerName(pid) then return say(pid, 'only its creator describes ' .. d.name) end
+  local text = d.desc:gsub('\r', ''):gsub('%c', function(c) if c ~= '\n' then return ' ' end end):match('^%s*(.-)%s*$')
+  if select(2, text:gsub('[^\128-\191]', '')) > DESC_MAX then
+    return say(pid, 'a description has ' .. DESC_MAX .. ' characters at most')
+  end
+  r.desc = text ~= '' and text or nil
+  save()
+  for id in pairs(MP.GetPlayers() or {}) do sendInfo(id, d.name) end
+end
+
+-- the road the creator's GPS planned for the route just saved: from the start line to the finish
+local function onLine(pid, d)
+  local r = d and type(d.name) == 'string' and db.routes[d.name]
+  if not (r and not r.kind and r.by == MP.GetPlayerName(pid) and type(d.line) == 'table' and #d.line >= 2
+          and #d.line <= MAX_LINE) then return end
+  local line = {}
+  for i, p in ipairs(d.line) do
+    if not (type(p) == 'table' and num(p[1], -90, 90) and num(p[2], -180, 180)) then return end
+    line[i] = { p[1], p[2] }
+  end
+  local a, b, start, finish = line[1], line[#line], r.points[2], r.points[#r.points]
+  if dist(a[1], a[2], start[1], start[2]) > 100 or dist(b[1], b[2], finish[1], finish[2]) > 100 then return end
+  r.line = line
+  if not r.dist and num(d.dist, 0, 1e7) then r.dist = d.dist end
+  save()
+  broadcast()
+  for id in pairs(MP.GetPlayers() or {}) do sendInfo(id, d.name) end
+end
 
 -- a scoreboard run's ghost as sent (k: its place, 1 the record): its data, the number of chunks and their meta, or nil
 local function ghostData(name, r, k)
@@ -212,6 +260,8 @@ local function command(pid, cmd, arg)
     broadcast(pid)
   elseif cmd == 'hello' then                         -- (a client mod that just started; a race on: in at the next start)
     broadcast(pid)
+  elseif cmd == 'info' then                          -- (the app's route overview)
+    sendInfo(pid, name)
   elseif cmd == 'list' then
     local names = {}
     for n in pairs(db.routes) do names[#names + 1] = n end
@@ -304,7 +354,7 @@ local function onRoute(pid, d)
   local old = db.routes[d.name]
   if old then dropGhosts(d.name, old) end
   db.routes[d.name] = { v = 2, by = MP.GetPlayerName(pid), rev = (old and old.rev or 0) + 1, points = pts,
-    dist = num(d.dist, 0, 1e7) and d.dist or nil, times = {}, top = {} }
+    dist = num(d.dist, 0, 1e7) and d.dist or nil, desc = old and old.desc, times = {}, top = {} }
   save()
   say(-1, (old and 'replaced: ' or 'new route: ') .. describe(d.name, db.routes[d.name]) .. '  (/race ' .. d.name .. ')')
   broadcast()
@@ -396,6 +446,8 @@ function BR_onCmd(pid, data)                         -- (the UI app: { c = comma
     if d and type(d.c) == 'string' then command(p, d.c:lower(), type(d.a) == 'string' and d.a or '') end
   end, pid, data)
 end
+function BR_onDesc(pid, data) guard(onDesc, pid, data) end
+function BR_onLine(pid, data) guard(onLine, pid, data) end
 function BR_onReady(pid, data) up[pid] = true guard(onReady, pid, data) end
 function BR_onTick() checkGo() end
 function BR_onLeave(pid)
@@ -453,6 +505,7 @@ do
   local p, added = decode(readFile(DIR .. '/presets.json')), false
   for name, r in pairs(p and type(p.routes) == 'table' and p.routes or {}) do
     local old, rev = db.routes[name], num(r.rev, 1, 1e6) and r.rev or 1
+    shipped[name] = { title = r.title, line = r.line, desc = r.desc }
     if (not old or old.kind and rev > old.rev) and validName(name) and type(r.points) == 'table'
         and #r.points >= 3 and #r.points <= MAX_GATES then
       if old then dropGhosts(name, old) end
@@ -474,6 +527,8 @@ MP.RegisterEvent('brcProgress', 'BR_onProgress')
 MP.RegisterEvent('brcCmd', 'BR_onCmd')
 MP.RegisterEvent('brcReady', 'BR_onReady')
 MP.RegisterEvent('brcTick', 'BR_onTick')
+MP.RegisterEvent('brcDesc', 'BR_onDesc')
+MP.RegisterEvent('brcLine', 'BR_onLine')
 MP.CreateEventTimer('brcTick', 500)
 local n = 0
 for _ in pairs(db.routes) do n = n + 1 end
