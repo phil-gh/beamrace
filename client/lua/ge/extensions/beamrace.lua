@@ -48,7 +48,8 @@ local selected = nil     -- the route the app's Start button means: ours, till s
 local lasts, finished = {}, nil   -- our last time per route { rev, t }; this start's finish time
 local tail = nil         -- after a record finish: { route, rev, t } till its ghost goes up with TAIL s more
 -- a record run replayed (no race on): { name, drive (our car drives it) or driver (whose car we watch from), all,
--- s (its box ghost), phase = load | drive | watch, wait, t (s into it), rebased, own (our car, while watching) }
+-- s (its box ghost), car (the record's car: jbm, vcf), mine (our car meanwhile swapped for it: model, config),
+-- phase = load | drive | watch, wait, t (s into it), rebased, own (our car, while watching) }
 local replay = nil
 local replayAll = false  -- the app's option: replays for everyone
 local clock = 0          -- s of sim time (the ghost car's packet clock)
@@ -201,11 +202,17 @@ local function carLua(cmd)                 -- a Lua command to our car
   if veh then veh:queueLuaCommand(cmd) end
 end
 
+local function swapCar(model, config)     -- our car replaced, where it is
+  local cv = g('core_vehicles')
+  if cv then pcall(cv.replaceVehicle, model, { config = config }) end
+end
+
 local function endReplay(told)             -- (told: the server ended it, nothing to tell it)
   local r = replay
   if not r then return end
   replay = nil
   if r.drive and r.phase == 'drive' then carLua('ai.setMode("disabled")') end
+  if r.mine then swapCar(r.mine.model, r.mine.config) end   -- (our own car back)
   if r.drive and r.all and not told then send('brcCmd', { c = 'replayend', a = '' }) end
   local own = r.own and g('getObjectByID') and g('getObjectByID')(r.own)
   if own then g('be'):enterVehicle(0, own) end   -- (back from watching the driver's car)
@@ -599,7 +606,10 @@ local function onGhost(data)
   end
   if #s < 2 then return end
   if forReplay then
-    if replay then replay.s = s end
+    if replay then
+      local c = parseCar(all.car)
+      replay.s, replay.car = s, c and c.v
+    end
   else
     ghost = { by = meta.by, t = meta.t, splits = meta.splits, s = s, car = parseCar(all.car) }
   end
@@ -748,15 +758,25 @@ local function updateReplay(a, p, dt)
   if r.phase == 'load' then                 -- (there, its roads loaded, the run received)
     r.wait = roadsLoaded() and (r.s or not r.drive) and r.wait + dt or 0
     if r.wait < SETTLE then return end
+    if r.drive and r.car and not r.mine then   -- (the record's car for ours, ours kept to come back to)
+      local veh, ext = g('getPlayerVehicle')(0), g('extensions')
+      local ok, cfg = pcall(function() return g('serialize')(ext.core_vehicle_manager.getVehicleData(veh:getID()).config) end)
+      if veh and ok then
+        r.mine = { model = veh:getJBeamFilename(), config = cfg }
+        swapCar(r.car.jbm, g('serialize')(r.car.vcf))
+        r.wait = 0                              -- (and it settled)
+        return
+      end
+    end
     r.phase = r.drive and 'drive' or 'watch'
     if r.drive then follow(a, 0, true) end  -- (alwaysReset: script AI sets the car on the run's start)
   elseif r.phase == 'drive' then
     if r.rebased then r.rebased = false follow(a, r.t, false) end   -- (BeamNG.Earth moved the world: anew from now)
     if r.t > #r.s * GHOST_DT + 1 then endReplay() end
-  elseif not r.own then
-    local id = watched(r.driver)
-    local o = id and g('getObjectByID') and g('getObjectByID')(id)
-    if o then r.own = g('be'):getPlayerVehicleID(0) g('be'):enterVehicle(0, o) end
+  else                                      -- (in the driver's car, again when it is spawned anew: its car swapped)
+    local id, cur = watched(r.driver), g('be'):getPlayerVehicleID(0)
+    local o = id and id ~= cur and g('getObjectByID') and g('getObjectByID')(id)
+    if o then r.own = r.own or cur g('be'):enterVehicle(0, o) end
   end
 end
 

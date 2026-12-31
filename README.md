@@ -101,8 +101,9 @@ reaches the others at the next race start.
 
 **Replay:** with no race on, a route's record run is driven again in your car by BeamNG's script AI (positions over
 time, real physics): you are teleported to the first place on the grid and it drives the run, the 30 s past the finish
-included, then lets go of the car (**End replay** or a teleport sooner); its start and finish lines are drawn as in a race. It is your own car, not the record's, and it
-collides as any car. **For everyone** (the option): everyone is brought behind the driven car and watches from it once
+included, then lets go of the car (**End replay** or a teleport sooner); its start and finish lines are drawn as in a
+race. For the replay your car is swapped for the record's (BeamMP records only: older and single-player ones have no
+car recording, so it stays yours), and you get your own back after; it collides as any car. **For everyone** (the option): everyone is brought behind the driven car and watches from it once
 it is near; no race starts till it is over or someone ends it (`/race stop`).
 
 ## Files

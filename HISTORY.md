@@ -31,5 +31,5 @@ Short record of the work so far (Dec 2026).
     mount links inside a mod folder), `dev.ps1` moved to the same layout. The game's MCP server drives it.
 16. **Ghost past the finish:** a record run is recorded on for 30 s after the line and its ghost sent again; the
     ghost plays on after our own finish too.
-17. **Replay:** a route's record run driven again by script AI in your own car, from the UI (▶) or `/race replay`;
+17. **Replay:** a route's record run driven again by script AI, in the record's car, from the UI (▶) or `/race replay`;
     optionally for everyone, who are brought there and watch from the driven car.
