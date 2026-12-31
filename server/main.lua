@@ -6,6 +6,7 @@ local DATA = DIR .. '/data.json'
 local CHUNK = 16000              -- bytes of ghost data per message (the client's too)
 local GHOST_MAX_BYTES = 3000000  -- box track + real-car recording (~1.2 KB a second): ~35 min
 local MAX_POINTS = 11            -- BeamNG.Earth's GPS takes 11 stops at most
+local MAX_GATES = 64             -- a shipped course without GPS (gates only): its checkpoints all drawn by us
 local R = 25                     -- m: the client's checkpoint radius
 local SPAWN_MAX = 200            -- m: the spawn point at most this far from the start line
 local LOAD_MAX = 30              -- s: the countdown starts then, ready or not
@@ -302,7 +303,7 @@ end
 -- a player's run in the race on: left the start (cp 0), passed checkpoint cp, or gave up (cp -1); only from this
 -- start (id): one still on its way from the start before must not land in the new standings
 local function onProgress(pid, d)
-  if not (active and d and d.id == active.id and d.route == active.name and d.rev == active.rev and num(d.cp, -1, MAX_POINTS)
+  if not (active and d and d.id == active.id and d.route == active.name and d.rev == active.rev and num(d.cp, -1, MAX_GATES)
           and num(d.t, 0, 86400)) then return end
   local who = MP.GetPlayerName(pid)
   local e = active.runs[who] or {}
@@ -422,7 +423,7 @@ do
   db.presets = db.presets or {}
   for name, r in pairs(p and type(p.routes) == 'table' and p.routes or {}) do
     if not (db.presets[name] or db.routes[name]) and validName(name) and type(r.points) == 'table'
-        and #r.points >= 3 and #r.points <= MAX_POINTS then
+        and #r.points >= 3 and #r.points <= (r.gps == false and MAX_GATES or MAX_POINTS) then
       db.routes[name] = { v = 2, by = 'BeamRace', rev = 1, points = r.points, dist = r.dist, gps = r.gps, times = {} }
       db.presets[name], added = true, true
     end

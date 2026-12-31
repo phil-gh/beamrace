@@ -69,7 +69,10 @@ f:close()
 local RING = { { 50.8490, 7.2300 }, { 50.8492, 7.2300 }, { 50.8510, 7.2300 }, { 50.8510, 7.2330 }, { 50.8470, 7.2330 },
   { 50.8470, 7.2300 }, { 50.8492, 7.2300 } }
 f = io.open('Resources/Server/BeamRace/presets.json', 'w')
-f:write(enc({ routes = { ['ring-x'] = { points = RING, dist = 1500, gps = false }, ['Bad Name!'] = { points = RING } } }))
+local LONG = {}                                     -- (14 points: past the GPS's 11)
+for i = 1, 14 do LONG[i] = { 50.80 + i * 0.001, 7.20 } end
+f:write(enc({ routes = { ['ring-x'] = { points = RING, dist = 1500, gps = false }, ['Bad Name!'] = { points = RING },
+  ['long-x'] = { points = LONG, gps = false }, ['long-gps'] = { points = LONG } } }))
 f:close()
 dofile(SRC .. '/server/main.lua')
 
@@ -198,7 +201,9 @@ local function gpsStops(stops)                       -- the map's stops: waypoin
 end
 
 -- an old route (no spawn point): listed as old, not raced
-check(uiState(alice).routes[1].name == 'old1' and uiState(alice).routes[1].old == true, 'an old route shows as old')
+local old1
+for _, r in ipairs(uiState(alice).routes) do if r.name == 'old1' then old1 = r end end
+check(old1 and old1.old == true, 'an old route shows as old')
 alice:say('/race old1')
 check(last(alice):find('save it again'), 'an old route is not raced: ' .. last(alice))
 
@@ -464,6 +469,7 @@ alice.others, friend.others = nil, nil
 -- the shipped circuit: added by BeamRace, raced with gates only (no GPS route), the finish its start line
 check(routes()['ring-x'] and routes()['ring-x'].by == 'BeamRace' and routes()['ring-x'].gps == false
   and not routes()['Bad Name!'], 'a preset added (a bad one not)')
+check(routes()['long-x'] and not routes()['long-gps'], 'more than 11 points only without GPS')
 alice.M.ui('start', 'ring-x')
 check(alice.gpsSet == nil and alice.gpsState == nil, 'no GPS route for it')
 launch({ alice, friend })
