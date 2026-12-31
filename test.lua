@@ -119,7 +119,14 @@ local function newClient(pid, name, lat, lon)
   env.Engine = { Audio = { playOnce = function(_, s) c.sounds[#c.sounds + 1] = s end } }
   env.TriggerServerEvent = function(e, data) serverEvent(e, pid, data) end
   env.AddEventHandler = function(e, fn) c.handlers[e] = fn end
-  env.debugDrawer = { drawSquarePrism = function() end,
+  c.flags = {}                                -- the gates' flag objects alive
+  env.createObject = function()
+    local o = { setField = function() end, setScale = function() end, setPosRot = function() end }
+    function o:registerObject() c.flags[self] = true end
+    function o:delete() c.flags[self] = nil end
+    return o
+  end
+  env.debugDrawer = {
     drawTextAdvanced = function(_, _, label) c.labels[label] = (c.labels[label] or 0) + 1 end }
   env.vec3 = function(x, y, z) return { x, y, z } end
   env.Point2F, env.ColorF, env.ColorI, env.String = env.vec3, env.vec3, env.vec3, tostring
@@ -514,7 +521,13 @@ alice.labels = {}
 frames({ alice }, 0.1)
 check(alice.labels['CP 1'] and alice.labels['CP 2'] and not alice.labels['CP 3'], 'the next 2 checkpoints drawn')
 check(alice.labels['START / FINISH'] and not alice.labels['FINISH'], 'a loop: one start / finish gate')
+local function flagCount(c) local n = 0 for _ in pairs(c.flags) do n = n + 1 end return n end
+check(flagCount(alice) == 10, 'flags: 3 a side at start / finish, a pair at each drawn checkpoint: ' .. flagCount(alice))
 alice:drive({ { alice.lat, alice.lon }, RING[2], RING[3] }, 20)
+alice.labels = {}
+frames({ alice }, 0.1)
+check(alice.labels['CP 1'] and alice.labels['CP 3'], 'CP 1 counted (25 m before it): its flags stay till we are past')
+alice:drive({ { alice.lat, alice.lon }, { RING[3][1] + 15 / 111000, RING[3][2] } }, 20)
 alice.labels = {}
 frames({ alice }, 0.1)
 check(not alice.labels['CP 1'] and alice.labels['CP 2'] and alice.labels['CP 3'] and not alice.labels['CP 4'],
@@ -776,6 +789,16 @@ do      -- (BeamNG's JSON decoder reads no \u escapes: the shipped texts are pla
   check(not f:read('*a'):find('\\u%x%x%x%x'), 'presets.json: no \\u escapes')
   f:close()
 end
+
+alice.M.ui('stop')
+alice.M.onUpdate(1 / 30, 1 / 30)
+check(next(alice.flags) == nil, 'race stopped: the flags gone')
+
+alice.M.ui('flags')
+alice.M.ui('start', 'long-x')
+alice.M.ui('refresh')
+check(uiState(alice).flags == false, 'the flags option off (on by default)')
+alice.M.ui('stop')
 
 print(fails == 0 and 'ALL PASS' or (fails .. ' FAILED'))
 os.exit(fails == 0 and 0 or 1)

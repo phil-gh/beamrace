@@ -95,8 +95,8 @@ Or in chat:
 - The stops: **stop 1 = spawn point**, **stop 2 = start line** (3 to 200 m after the spawn point: the line is across
   the way from one to the other), further stops = checkpoints, the **destination = finish line**. A loop: the
   destination back at the start line. Save before driving to the stops (a stop reached is dropped from the GPS).
-- Start and finish lines are drawn as green and red see-through gates, 24 m wide (a loop's one line: one green
-  START / FINISH gate), the next two checkpoints as yellow ones; checkpoints count within 25 m. The finish line is
+- Gates are feather flags at the roadsides (no collision; **Flags as checkpoints** in the route overview, off: see-through boxes): three a side at start and finish (a loop's one line: one
+  START / FINISH gate), a pair at each of the next two checkpoints; checkpoints count within 25 m. The finish line is
   turned across the road the GPS planned into it. A saved route has at most 11 stops (the map plans no more).
 - Routes saved before spawn points show as "old": save them again. Times from before the standing start at GO are
   dropped when the server first loads them (the routes stay).

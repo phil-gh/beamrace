@@ -33,6 +33,7 @@ angular.module('beamng.apps')
     '.br-app button.br-del{flex:none;min-width:44px}' +
     '.br-app .br-opt{display:flex;align-items:center;gap:6px;margin:4px 0 8px;font-size:13px;cursor:pointer}' +
     '.br-app .br-opt input{width:18px;height:18px;margin:0;accent-color:#f80}' +
+    '.br-app .br-opts{display:flex;gap:24px;padding:8px 2px 0;border-top:1px solid rgba(255,255,255,.12)}' +
     '.br-app small{opacity:.6;font-weight:400;white-space:nowrap}' +
     '.br-app.br-over{position:fixed;left:5vw;top:5vh;width:90vw;height:90vh;flex-direction:row;gap:14px;padding:14px;z-index:10000;pointer-events:auto;background:rgba(18,20,24,.96)}' +
     '.br-app .br-side{width:320px;flex:none;display:flex;flex-direction:column;gap:8px;min-height:0}' +
@@ -140,8 +141,11 @@ angular.module('beamng.apps')
                       '<button ng-click="ui(\'replay\', d().name + \' \' + ($index + 1))" ng-disabled="s.race || s.replay || held()" title="replay this run: script AI drives it in its car (everyone watching, with the option below)">▶</button>' +
                     '</div>' +
                   '</div>' +
-                  '<label class="br-opt"><input type="checkbox" ng-checked="s.everyone" ng-click="ui(\'everyone\')"> Replays for everyone</label>' +
                 '</div>' +
+              '</div>' +
+              '<div class="br-opts">' +
+                '<label class="br-opt"><input type="checkbox" ng-checked="s.flags" ng-click="ui(\'flags\')"> Flags as checkpoints</label>' +
+                '<label class="br-opt"><input type="checkbox" ng-checked="s.everyone" ng-click="ui(\'everyone\')"> Replays for everyone</label>' +
               '</div>' +
               '<div class="br-buttons" ng-if="d().name">' +
                 '<button class="br-red" style="flex:.5" ng-if="!d().kind" ng-click="del(d().name)">{{ sure === d().name ? \'Really delete?\' : \'Delete\' }}</button>' +
