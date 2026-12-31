@@ -70,7 +70,7 @@ dofile(SRC .. '/server/main.lua')
 -- a fake player: its own copy of the client mod, of beamngEarth_api and of BeamMP's client side
 local function newClient(pid, name, lat, lon)
   local c = { pid = pid, name = name, lat = lat, lon = lon, hdg = 0, speed = 0, handlers = {}, chat = {}, msgs = {},
-    labels = {}, pos = {}, inp = {}, veh = {}, fast = {}, ui = {}, tps = {} }
+    labels = {}, pos = {}, inp = {}, veh = {}, fast = {}, ui = {}, tps = {}, vlua = {}, entered = {} }
   c.api = {
     version = function() return 1 end, ready = function() return true end, rebasing = function() return false end,
     pose = function() return { lat = c.lat, lon = c.lon, alt = 100, heading = c.hdg, speed = c.speed } end,
@@ -110,7 +110,9 @@ local function newClient(pid, name, lat, lon)
   env.Point2F, env.ColorF, env.ColorI, env.String = env.vec3, env.vec3, env.vec3, tostring
   env.guihooks = { trigger = function(n, d) c.ui[n] = d end }
   -- BeamMP's client, as far as the ghost car uses it
-  env.be = { getPlayerVehicleID = function() return 1 end, queueObjectFastLua = function(_, id, s) c.fast[#c.fast + 1] = s end }
+  env.be = { getPlayerVehicleID = function() return 1 end, queueObjectFastLua = function(_, id, s) c.fast[#c.fast + 1] = s end,
+    enterVehicle = function(_, _, o) c.entered[#c.entered + 1] = o.id end }
+  env.serialize = enc
   env.positionGE = { handle = function(raw) c.pos[#c.pos + 1] = raw end, sendVehiclePosRot = function() end }
   env.MPInputsGE = { handle = function(raw) c.inp[#c.inp + 1] = raw end, sendInputs = function() end }
   env.MPVehicleGE = {
@@ -120,6 +122,7 @@ local function newClient(pid, name, lat, lon)
       if c.spawned then c.queueAtSpawn = env.settings.getValue('enableSpawnQueue') end
     end,
     getVehicleByServerID = function() return c.spawned and { gameVehicleID = 99 } or nil end,
+    getVehicles = function() return c.others or {} end,
   }
   env.settings = { getValue = function(k) return k == 'enableSpawnQueue' end }
   env.MPHelpers = { simplifyVehConfig = function(x) return x end, getColorsFromVehObj = function() return { 1 } end }
@@ -128,14 +131,17 @@ local function newClient(pid, name, lat, lon)
   env.getPlayerVehicle = function()
     return { getID = function() return 1 end, getJBeamFilename = function() return 'pickup' end,
       getPosition = function() return 'here' end,
-      queueLuaCommand = function(_, s) c.frozen = s == 'controller.setFreeze(1)' end }
+      queueLuaCommand = function(_, s)
+        c.vlua[#c.vlua + 1] = s
+        if s:find('^controller.setFreeze') then c.frozen = s == 'controller.setFreeze(1)' end
+      end }
   end
   env.spawn = { safeTeleport = function(veh, pos, rot, _, _, _, _, reset)
     c.tps[#c.tps + 1] = { pos, rot, reset }
     if type(pos) == 'table' then c.lat, c.lon, c.speed = pos[2] / 111000 + 50.85, pos[1] / 70000 + 7.22, 0 end
   end }
   env.quatFromDir = function(d) return d end
-  env.getObjectByID = function(id) return { setMeshAlpha = function(_, al, mesh) c.alpha = { id, al, mesh } end } end
+  env.getObjectByID = function(id) return { id = id, setMeshAlpha = function(_, al, mesh) c.alpha = { id, al, mesh } end } end
   env.extensions = { core_vehicle_manager = { getVehicleData = function() return { config = { parts = { a = 'b' } } } end } }
   env.deepcopy = function(x) return x end
   local chunk = assert(loadfile(SRC .. '/client/lua/ge/extensions/beamrace.lua'))
@@ -367,6 +373,58 @@ friend:say('/race stop')
 check(alice.gpsState == nil and friend.gpsState == nil, 'race over for everyone')
 check(friend.veh[#friend.veh] == 'd:250-0', 'ghost car removed')
 check(uiState(alice).race == nil, 'no race in the UI app')
+
+-- a replay of the record run (no race on): Alice's car driven by script AI along it, from her grid place
+local function follows(c)
+  local n, last = 0, nil
+  for _, v in ipairs(c.vlua) do if v:find('^ai.startFollowing') then n, last = n + 1, v end end
+  return n, last
+end
+alice.vlua, friend.vlua = {}, {}
+alice.M.ui('replay', 'loop-1')
+check(alice.teleported and not friend.teleported and uiState(alice).replay == 'loop-1', 'replay: Alice to the start, alone')
+frames({ alice }, 3)
+local n, cmd = follows(alice)
+check(n == 1 and cmd:find('"alwaysReset"%)$') and cmd:find('"t":0'), 'script AI drives her car along the record run')
+alice.api.rebasing = function() return true end
+frames({ alice }, 0.5)
+alice.api.rebasing = function() return false end
+frames({ alice }, 0.2)
+n, cmd = follows(alice)
+local off = tonumber(cmd and cmd:match(', ([%d%.]+), 1, "never"%)$'))
+check(n == 2 and off and math.abs(off - 1.53) < 0.1,     -- (driven 3 - 2 s settling, 0.5 s while it moved, a frame)
+  string.format('after BeamNG.Earth moved the world: on from %.2f s in', off or -1))
+alice:say('/race loop-1')
+check(not last(alice):find('replay') and uiState(alice).state == 'loading', 'a race start ends a replay of one\'s own')
+local letGo = false
+for _, v in ipairs(alice.vlua) do letGo = letGo or v == 'ai.setMode("disabled")' end
+check(letGo, 'and lets go of her car')
+alice:say('/race stop')
+alice.M.ui('replay', 'loop-1')
+frames({ alice }, 200)                    -- (the record run with its 30 s past the finish)
+check(uiState(alice).replay == nil and alice.vlua[#alice.vlua] == 'ai.setMode("disabled")', 'replay over: the car let go')
+
+-- for everyone (the option): Friend's car drives, Alice is brought behind it and watches from it; no race meanwhile
+friend.M.ui('everyone')
+check(uiState(friend).everyone == true, 'the option on')
+alice.teleported, alice.entered, alice.vlua, friend.vlua = false, {}, {}, {}
+friend.M.ui('replay', 'loop-1')
+check(alice.teleported and uiState(alice).replay == 'loop-1' and last(alice):find('replays the record run on loop%-1 for everyone'),
+  'replay for everyone: Alice brought there')
+frames({ alice, friend }, 3)
+check(#alice.entered == 0, 'the driver\'s car not near yet: not watched yet')
+alice.others = { ['1-0'] = { ownerName = 'Friend', isLocal = false, gameVehicleID = 77 } }
+frames({ alice, friend }, 0.2)
+check(alice.entered[1] == 77 and select(1, follows(alice)) == 0 and select(1, follows(friend)) == 1,
+  'Alice watches from Friend\'s car, which script AI drives')
+alice:say('/race loop-1')
+check(last(alice):find('replay for everyone is on'), 'no race during a replay for everyone')
+alice.M.ui('replay', 'loop-1')
+check(lastMsg(alice):find('a replay when no race or replay is on'), 'no second replay')
+alice:say('/race stop')
+check(uiState(alice).replay == nil and uiState(friend).replay == nil and alice.entered[2] == 1, 'Stop ends it for everyone, Alice back in her car')
+friend.M.ui('everyone')
+alice.others = nil
 
 -- the UI app's buttons: start, ghost mode, delete (the race on it ends)
 alice.M.ui('start', 'ab-1')

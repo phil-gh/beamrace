@@ -56,7 +56,8 @@ BeamMP server.
 and **Teleport** (to its spawn point) mean that one, and someone's start moves everyone to theirs. The main view shows
 your clock, last time and the record, and during a race the standings and **End race**. **Save route** saves the GPS
 route; routes are deleted in the list (click twice). Above 20 km/h the app fades out (in a race the clock stays) and
-comes back below 15 km/h. The ghost button cycles **car → box → off**.
+comes back below 15 km/h. The ghost button cycles **car → box → off**. In **Routes**, **▶** replays a route's record
+run (below); **Replays for everyone** there makes it a replay everyone watches.
 
 Or in chat:
 
@@ -67,6 +68,7 @@ Or in chat:
 | `/race stop` | end the race (anyone can) |
 | `/race list`, `/race top NAME` | the routes; a route's scoreboard |
 | `/race ghost`, `/race delete NAME` | ghost car / box / off; delete a route |
+| `/race replay NAME`, `/race replayall NAME` | replay the record run in your car; the same with everyone watching |
 
 - Only one race runs at a time. **Start** (anyone) lines everyone up anew, in a new random order, and discards the
   runs under way; it may be another route. It is refused while someone else's run has been going for more than
@@ -91,11 +93,17 @@ Or in chat:
 
 **Ghost car (experimental):** the record run is recorded from the packets BeamMP sends for your car and played back
 as a virtual BeamMP player through BeamMP's own remote-car code, with BeamNG's per-vehicle ghost flag on: it drives
-through cars, all other cars collide as usual, and it is drawn half see-through. It starts at GO, and spawns only when you are 15 m clear
-of its place (the box meanwhile, and on the grid). Records set before this version have no car recording: the box.
+through cars, all other cars collide as usual, and it is drawn half see-through. It loads parked out of sight during
+the countdown (the box on the grid meanwhile) and starts at GO. Records set before it have no car recording: the box.
 A record run is recorded on for 30 s past the finish, so its ghost drives on (or crashes) after the line; it goes up at
 the finish and again with those 30 s (sooner on a teleport, a new start or the race ended). A new record's ghost
 reaches the others at the next race start.
+
+**Replay:** with no race on, a route's record run is driven again in your car by BeamNG's script AI (positions over
+time, real physics): you are teleported to the first place on the grid and it drives the run, the 30 s past the finish
+included, then lets go of the car (**End replay** or a teleport sooner). It is your own car, not the record's, and it
+collides as any car. **For everyone** (the option): everyone is brought behind the driven car and watches from it once
+it is near; no race starts till it is over or someone ends it (`/race stop`).
 
 ## Files
 

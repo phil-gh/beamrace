@@ -28,6 +28,7 @@ angular.module('beamng.apps')
     '.br-app button.br-name{display:flex;justify-content:space-between;align-items:center;gap:8px;text-align:left}' +
     '.br-app button.br-picked{box-shadow:inset 0 0 0 2px #ff6600}' +
     '.br-app button.br-del{flex:none;min-width:44px}' +
+    '.br-app .br-opt{display:flex;align-items:center;gap:6px;margin:4px 0 8px;font-size:13px;cursor:pointer}' +
     '.br-app small{opacity:.6;font-weight:400;white-space:nowrap}' +
     '.br-app input{all:unset;box-sizing:border-box;width:100%;min-height:44px;padding:8px 10px;border-radius:8px;background:rgba(255,255,255,.12);font-size:16px;cursor:text}' +
     // (driving: all of it fades out; in a race the clock stays, without the box)
@@ -61,6 +62,7 @@ angular.module('beamng.apps')
           '<div class="br-buttons">' +
             '<button ng-if="s.selected" ng-click="ui(\'teleport\', s.selected)" ng-disabled="held()" title="to the spawn point, facing the start line">Teleport</button>' +
             '<button class="br-red" ng-if="s.race" ng-click="ui(\'stop\')">End race</button>' +
+            '<button class="br-red" ng-if="s.replay && !s.race" ng-click="ui(\'stop\')">End replay</button>' +
             '<button class="br-go" ng-if="s.selected && !picked().old" ng-click="ui(\'start\', s.selected)" title="everyone lines up; a race on starts anew">START {{ s.selected }}</button>' +
             '<button class="br-go" ng-if="!s.selected || picked().old" ng-click="open(\'routes\')">Pick a route</button>' +
           '</div>' +
@@ -76,9 +78,11 @@ angular.module('beamng.apps')
                 '<small ng-if="!r.old">{{ r.dist ? (r.dist / 1000).toFixed(1) + \' km · \' : \'\' }}{{ r.best ? fmt(r.best.t) + \' \' + r.best.by : \'no time yet\' }}</small>' +
                 '<small ng-if="r.old">old: save it again</small>' +
               '</button>' +
+              '<button class="br-del" ng-click="ui(\'replay\', r.name)" ng-disabled="r.old || !r.best || s.race || s.replay || held()" title="replay the record run: driven in your car (everyone watching, with the option below)">▶</button>' +
               '<button class="br-del" ng-class="{\'br-red\': sure === r.name}" ng-click="del(r.name)">{{ sure === r.name ? \'Delete?\' : \'✕\' }}</button>' +
             '</div>' +
           '</div>' +
+          '<label class="br-opt"><input type="checkbox" ng-checked="s.everyone" ng-click="ui(\'everyone\')"> Replays for everyone</label>' +
           '<div class="br-buttons"><button ng-click="open(\'main\')">Back</button></div>' +
         '</div>' +
 
@@ -129,6 +133,7 @@ angular.module('beamng.apps')
         if (s.state === 'running') return 'CP ' + scope.c.cp + ' / ' + scope.c.n
         if (s.state === 'done') return 'Finished'
         if (s.race) return 'Race on ' + s.race.name + ': you are in at the next start'
+        if (s.replay) return 'Replay of ' + s.replay
         return s.selected ? 'Ready' : 'No route picked'
       }
       scope.pick = function (name) { lua('select', name); scope.open('main') }
