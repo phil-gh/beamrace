@@ -295,28 +295,35 @@ check(first.alice and first.friend, 'the grid order is random')
 alice.M.ui('start', 'loop-1')
 launch({ alice, friend })
 local expect = (2000 + back(alice)) / 8
-alice:drive({ { alice.lat, alice.lon }, A, B, A, { A[1] - 0.0002, A[2] } }, 8)
+local M200 = { A[1] + 200 / 111000, A[2] }            -- 200 m on: there her car is reset (a crash, say)
+local tReset = (200 + back(alice)) / 8
+alice:drive({ { alice.lat, alice.lon }, A, M200 }, 8)
+alice.M.onVehicleResetted(1)
+alice.M.onVehicleResetted(5)                          -- (another car's reset: not hers)
+alice:drive({ M200, B, A, { A[1] - 0.0002, A[2] } }, 8)
 local t1 = routes()['loop-1'].times.Alice
 check(t1 and math.abs(t1.t - expect) < 0.5, string.format('Alice timed from GO: %.2f s (~%.1f)', t1 and t1.t or -1, expect))
 check(last(friend):find('Alice: loop%-1 in 4:1%d%.%d+ %(new record!%)'), 'record announced to everyone: ' .. last(friend))
-local g = readJson('Resources/Server/BeamRace/ghosts/loop-1.json')
+local g = readJson('Resources/Server/BeamRace/ghosts/loop-1.1.json')
 check(math.abs(routes()['loop-1'].dist - 2000) < 20, string.format('route distance from the run: %.0f m', routes()['loop-1'].dist))
 check(g and g.by == 'Alice' and #g.d > 1000, string.format('box ghost stored (%d bytes)', g and #g.d or 0))
 check(g.car and g.car.v.jbm == 'pickup' and #g.car.p > 16000 and #g.car.i > 10,
   string.format('car ghost stored (%d bytes of samples, %d input changes)', g.car and #g.car.p or 0, g.car and #g.car.i or 0))
+check(g.rs and #g.rs == 1 and math.abs(g.rs[1] - tReset) < 0.5,
+  string.format('her car\'s reset stored with the ghost: %.2f s in (~%.1f)', g.rs and g.rs[1] or -1, tReset))
 
 -- the run past the finish: recorded on TAIL s (the ghost drives on, or crashes), then the ghost again, longer
 local function count(s) return select(2, s:gsub(';', '')) + 1 end
 local n0, b0 = count(g.car.p), count(g.d)
 alice:drive({ { alice.lat, alice.lon }, { A[1] - 0.002, A[2] } }, 8)   -- (~200 m on: 25 s)
 frames({ alice }, 6)
-local g2 = readJson('Resources/Server/BeamRace/ghosts/loop-1.json')
+local g2 = readJson('Resources/Server/BeamRace/ghosts/loop-1.1.json')
 check(g2.t == t1.t and count(g2.car.p) - n0 >= 290 and count(g2.d) - b0 >= 145,
   string.format('the ghost again, 30 s past the finish: +%d car samples, +%d box', count(g2.car.p) - n0, count(g2.d) - b0))
 check(tonumber(g2.d:match('([%d%.%-]+),[^;]*$')) < A[1] - 0.0015, 'its tail drives on past the finish line')
 serverEvent('brcGhost', 1, enc({ id = 'x', i = 1, n = 1, route = 'loop-1', rev = routes()['loop-1'].rev, t = t1.t,
   d = enc({ d = '1,2,3,4;5,6,7,8' }) }))
-check(#readJson('Resources/Server/BeamRace/ghosts/loop-1.json').d == #g2.d, 'a ghost not by the record holder: not kept')
+check(#readJson('Resources/Server/BeamRace/ghosts/loop-1.1.json').d == #g2.d, 'a ghost not of a scoreboard run of theirs: not kept')
 local st = uiState(friend).race.standings
 check(st[1] and st[1].name == 'Alice' and st[1].best > 250, 'standings: Alice finished')
 check(uiState(alice).last and uiState(alice).finished == uiState(alice).last and not uiState(friend).last,
@@ -353,6 +360,9 @@ check(friend.queueAtSpawn == false and friend.env.settings.getValue('enableSpawn
   'spawned past BeamMP\'s spawn queue, the setting put back')
 check(#friend.pos > 100 and friend.pos[#friend.pos]:find('^p:250%-0:{'), #friend.pos .. ' position packets to it')
 check(#friend.inp > 5 and friend.inp[1]:find('^i:250%-0:{'), #friend.inp .. ' input packets to it')
+local resetPkts = 0
+for _, v in ipairs(friend.veh) do if v:find('^r:250%-0:{') and v:find('"pos":{') and v:find('"rot":{') then resetPkts = resetPkts + 1 end end
+check(resetPkts == 1, 'the ghost car reset where Alice\'s car was (BeamMP\'s reset of a remote car): ' .. resetPkts)
 check(last(alice):find('Friend: loop%-1 in 1:4%d%.%d+ %(new record!%)'), 'Friend\'s record: ' .. last(alice))
 check(shown(friend, '^CP 1/1 ') and shown(friend, '^green %-.* s vs Alice'), 'checkpoint mid screen, green: ahead of the ghost')
 check(shown(friend, '^Finish! '), 'finish time mid screen')
@@ -379,7 +389,12 @@ frames({ alice, friend }, 2)
 -- the same scoreboard for everyone
 alice:say('/race top loop-1')
 local n = #alice.chat
-check(alice.chat[n - 1]:find('^%[race%] 1%. 1:4.* Friend$') and alice.chat[n]:find('^%[race%] 2%. 4:1.* Alice$'), 'scoreboard: Friend 1st, Alice 2nd')
+check(alice.chat[n - 2]:find('^%[race%] 1%. 1:4.* Friend$') and alice.chat[n - 1]:find('^%[race%] 2%. 1:4.* Friend$')
+  and alice.chat[n]:find('^%[race%] 3%. 4:1.* Alice$'), 'scoreboard: the best runs, Friend 1st and 2nd, Alice 3rd')
+local top = {}
+for _, x in ipairs(uiState(friend).routes) do if x.name == 'loop-1' then top = x.top end end
+check(#top == 3 and top[1].by == 'Friend' and top[3].by == 'Alice' and top[1].t < top[2].t and top[3].date,
+  'the scoreboard in the UI app, with dates')
 
 -- anyone ends the race: everyone's GPS cleared, the ghost car removed
 friend:say('/race stop')
@@ -420,6 +435,18 @@ alice.M.ui('replay', 'loop-1')
 frames({ alice }, 200)                    -- (the record run with its 30 s past the finish)
 check(uiState(alice).replay == nil and alice.vlua[#alice.vlua] == 'ai.setMode("disabled")' and #alice.swaps == 4,
   'replay over: the car let go, her own car back')
+
+-- a scoreboard run of one's choice: Alice's (3rd), whose car was reset 200 m on: so is the replaying car there
+alice.tps, alice.vlua = {}, {}
+alice.M.ui('replay', 'loop-1 3')
+frames({ alice }, 5 + tReset + 1)
+local repaired
+for _, tp in ipairs(alice.tps) do if tp[3] == nil and type(tp[1]) == 'table' then repaired = tp end end
+n, cmd = follows(alice)
+off = tonumber(cmd and cmd:match(', ([%d%.]+), 1, "never"%)$'))
+check(repaired and math.abs(repaired[1][2] / 111000 + 50.85 - M200[1]) < 30 / 111000 and n == 2 and off
+  and math.abs(off - tReset) < 0.2, string.format('replay of run #3: the car reset and repaired where hers was, on from %.2f s', off or -1))
+alice:say('/race stop')
 
 -- for everyone (the option): Friend's car drives, Alice is brought behind it and watches from it; no race meanwhile
 friend.M.ui('everyone')
@@ -528,6 +555,17 @@ serverEvent('brcCmd', 0, 'not json')
 local best = routes()['loop-1'].best
 check(best.by == 'Friend' and #chats == before + 1 and not next(routes().old1.times), 'bad results change nothing')
 
+-- the scoreboard keeps the best 5 runs: a run pushed off it loses its ghost
+for _, t in ipairs({ 200, 201, 202 }) do
+  serverEvent('brcResult', 0, enc({ route = 'loop-1', rev = routes()['loop-1'].rev, t = t, splits = { t / 2, t } }))
+end
+local tl = routes()['loop-1'].top
+check(#tl == 5 and tl[1].by == 'Friend' and tl[5].t == 202 and last(alice):find('#5 of the top 5'),
+  'the best 5 runs kept: ' .. last(alice))
+check(io.open('Resources/Server/BeamRace/ghosts/loop-1.1.json') == nil, 'the run pushed off: its ghost gone')
+alice:say('/race replay loop-1 9')
+check(last(alice):find('no run #9 to replay'), 'no such run: ' .. last(alice))
+
 -- the UI app's teleport: to the spawn point, turned to face the start line
 alice.M.ui('teleport', 'loop-1')
 check(math.abs(alice.lat - S[1]) < 1e-9 and math.abs(alice.lon - S[2]) < 1e-9, 'teleported to the spawn point')
@@ -603,8 +641,15 @@ serverEvent('brcResult', 0, enc({ route = 'loop-1', rev = rev, id = 0, t = 999, 
 check(last(alice):find('Alice: loop%-1 in 16:39'), 'a late result still counts as a time')
 check(#uiState(friend).race.standings == 0, 'but not in the new start\'s standings')
 
--- the data survives a server restart
+-- the data survives a server restart; data from before the scoreboard: its record becomes the first run, ghost kept
+local raw = readJson('Resources/Server/BeamRace/data.json')
+raw.routes['loop-1'].top, raw.routes['loop-1'].seq = nil, nil
+f = io.open('Resources/Server/BeamRace/data.json', 'w') f:write(enc(raw)) f:close()
+f = io.open('Resources/Server/BeamRace/ghosts/loop-1.json', 'w') f:write(enc({ by = 'Friend', d = 'old' })) f:close()
 dofile(SRC .. '/server/main.lua')
+tl = routes()['loop-1'].top
+check(#tl == 1 and tl[1].by == 'Friend' and tl[1].id == 1 and io.open('Resources/Server/BeamRace/ghosts/loop-1.json') == nil
+  and readJson('Resources/Server/BeamRace/ghosts/loop-1.1.json').d == 'old', 'an old record: the first run, its ghost kept')
 alice:say('/race list')
 local l = ''
 for _, c in ipairs(alice.chat) do if c:find('loop%-1 %(') then l = c end end

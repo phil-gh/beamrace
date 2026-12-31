@@ -127,8 +127,10 @@ local function stored(file)
   local src = readFile(DATA .. 'Resources/Server/BeamRace/' .. file)
   return src and jsonDecode(src)
 end
-local function ghostLen()                 -- box samples (5 a second)
-  local g = stored('ghosts/' .. E2E .. '.json')
+local function ghostLen()                 -- box samples (5 a second) of the record run's ghost
+  local d = stored('data.json')
+  local e = d and d.routes[E2E] and d.routes[E2E].top and d.routes[E2E].top[1]
+  local g = e and stored('ghosts/' .. E2E .. '.' .. e.id .. '.json')
   return g and type(g.d) == 'string' and select(2, g.d:gsub(';', '')) + 1 or 0
 end
 local function car(cmd)                   -- a Lua command to our car
