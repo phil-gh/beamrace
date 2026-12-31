@@ -237,6 +237,8 @@ local function command(pid, cmd, arg)
         if i > 10 then break end
         say(pid, string.format('%d. %s  %s', i, fmt(e.t), e.name))
       end
+    elseif cmd == 'delete' and r.kind then
+      say(pid, name .. ' ships with BeamRace: it cannot be deleted')
     elseif cmd == 'delete' then
       if active and active.name == name then endRace('the race on ' .. name .. ' ended: its route was deleted') end
       db.routes[name] = nil
@@ -272,6 +274,9 @@ end
 -- a route from a player's GPS (after /race save)
 local function onRoute(pid, d)
   if not (d and validName(d.name) and type(d.points) == 'table') then return end
+  if db.routes[d.name] and db.routes[d.name].kind then
+    return say(pid, d.name .. ' ships with BeamRace: save yours under another name')
+  end
   local pts = d.points
   if #pts < 3 or #pts > MAX_POINTS then
     return say(pid, string.format('a route has 3 to %d stops (spawn point, start line, checkpoints, finish)', MAX_POINTS))
@@ -417,16 +422,15 @@ if db.timing ~= TIMING then                           -- (the routes stay)
   db.timing = TIMING
   save()
 end
--- the routes shipped beside this file (presets.json): each added once, so one deleted stays deleted
+-- the routes shipped beside this file (presets.json): added if missing, never deleted nor overwritten (kind set)
 do
   local p, added = decode(readFile(DIR .. '/presets.json')), false
-  db.presets = db.presets or {}
   for name, r in pairs(p and type(p.routes) == 'table' and p.routes or {}) do
-    if not (db.presets[name] or db.routes[name]) and validName(name) and type(r.points) == 'table'
+    if not db.routes[name] and validName(name) and type(r.points) == 'table'
         and #r.points >= 3 and #r.points <= (r.gps == false and MAX_GATES or MAX_POINTS) then
       db.routes[name] = { v = 2, by = 'BeamRace', rev = 1, points = r.points, dist = r.dist, gps = r.gps, times = {},
         kind = r.kind == 'scenic' and 'scenic' or 'road' }    -- (the routes menu's tab; the players' own: none)
-      db.presets[name], added = true, true
+      added = true
     end
   end
   if added then save() end

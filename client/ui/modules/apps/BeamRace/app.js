@@ -83,7 +83,7 @@ angular.module('beamng.apps')
                 '<small ng-if="r.old">old: save it again</small>' +
               '</button>' +
               '<button class="br-del" ng-click="ui(\'replay\', r.name)" ng-disabled="r.old || !r.best || s.race || s.replay || held()" title="replay the record run: script AI drives it in the record\'s car (everyone watching, with the option below)">▶</button>' +
-              '<button class="br-del" ng-class="{\'br-red\': sure === r.name}" ng-click="del(r.name)">{{ sure === r.name ? \'Delete?\' : \'✕\' }}</button>' +
+              '<button class="br-del" ng-if="!r.kind" ng-class="{\'br-red\': sure === r.name}" ng-click="del(r.name)">{{ sure === r.name ? \'Delete?\' : \'✕\' }}</button>' +
             '</div>' +
           '</div>' +
           '<label class="br-opt"><input type="checkbox" ng-checked="s.everyone" ng-click="ui(\'everyone\')"> Replays for everyone</label>' +

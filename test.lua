@@ -491,8 +491,9 @@ local rt = routes()['ring-x'].times.Alice
 check(rt and rt.t > 0 and #rt.splits == 5, 'a lap of it timed at its start line, its 4 checkpoints and the finish: ' .. enc(rt))
 alice:say('/race stop')
 alice:say('/race delete ring-x')
-check(not routes()['ring-x'] and readJson('Resources/Server/BeamRace/data.json').presets['ring-x'],
-  'deleted: it stays so (the server keeps which presets it added)')
+check(routes()['ring-x'] and last(alice):find('cannot be deleted'), 'a shipped route cannot be deleted')
+serverEvent('brcRoute', 0, enc({ name = 'ring-x', points = { { 50.80, 7.20 }, { 50.8001, 7.20 }, { 50.81, 7.20 } } }))
+check(routes()['ring-x'].by == 'BeamRace' and last(alice):find('another name'), 'nor overwritten by a saved route')
 
 -- the UI app's buttons: start, ghost mode, delete (the race on it ends)
 alice.M.ui('start', 'ab-1')
@@ -592,7 +593,8 @@ check(#uiState(friend).race.standings == 0, 'but not in the new start\'s standin
 -- the data survives a server restart
 dofile(SRC .. '/server/main.lua')
 alice:say('/race list')
-local l = alice.chat[#alice.chat - 1]
+local l = ''
+for _, c in ipairs(alice.chat) do if c:find('loop%-1 %(') then l = c end end
 check(l:find('loop%-1 %(2%.0 km, 1 checkpoints, by Alice, best 1:4.* by Friend%)'), 'after a restart: ' .. l)
 
 -- stop clears the GPS
