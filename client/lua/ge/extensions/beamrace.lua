@@ -37,21 +37,23 @@ local CHUNK = 16000      -- bytes of ghost data per message (BeamNG.Earth itself
 local MODES = { car = 'box', box = 'off', off = 'car' }
 
 -- a route's points: spawn point, start line, checkpoints..., finish line
-local route              -- { name, rev, points = { { lat, lon }... }, best, gStart, gFin (gates, below) }
+local route              -- { name, rev, points = { { lat, lon }... }, cut, gStart, gFin (gates, below) }
 local state = 'idle'     -- idle | loading (lined up, held) | countdown | running | done (till the next start)
 local t, nextCp, splits, samples, clockT = 0, 3, {}, {}, 0
 local grid = {}            -- the start under way: { needTp, placed, sent, go, wait, settled, hold, count, n }
 local driven, prevP = 0, nil   -- m driven this run (the GPS knows a map-stops route only to the next stop); last pose
 local face, faceT, tuneT = nil, nil, 0   -- teleport to a spawn point: then turn to the start line; finish-line tuning
-local ghost, ghostIn = nil, nil   -- ghost: { by, t, splits, s = { { lat, lon, alt, hdg }... }, car }
+local ghost, ghostIn = nil, nil   -- ghost: { by, t, splits, s = { { lat, lon, alt, hdg }... }, car, rs (its resets) }
 local ghostMode = 'car'
 local registered = false
 local server = {}        -- the server's last brcState: { routes, race }
 local selected = nil     -- the route the app's Start button means: ours, till someone's start moves everyone to theirs
 local lasts, finished = {}, nil   -- our last time per route { rev, t }; this start's finish time
-local tail = nil         -- after a record finish: { route, rev, t } till its ghost goes up with TAIL s more
+local tail = nil         -- after a scoreboard finish: { route, rev, t } till its ghost goes up with TAIL s more
+local resets = {}        -- s into the run our car was reset (a crash, recovery): its ghost and replays reset there too
 -- a record run replayed (no race on): { name, drive (our car drives it) or driver (whose car we watch from), all,
--- s (its box ghost), car (the record's car: jbm, vcf), mine (our car meanwhile swapped for it: model, config),
+-- s (its box ghost), rs (its resets), ri (the next one), car (the run's car: jbm, vcf), mine (our car meanwhile
+-- swapped for it: model, config),
 -- phase = load | drive | watch, wait, t (s into it), rebased, own (our car, while watching), watching (the driver's
 -- car id we entered), ghosted (for everyone: the parked cars' ids made pass-through, see updateReplay), ghostT }
 local replay = nil
@@ -62,7 +64,7 @@ local banner = nil       -- the big text mid screen: { text, left (s), scale, di
 local lastPkt, inputs, bucket = nil, {}, nil
 local carS, carI, carVeh, carLast, carBad = {}, {}, nil, nil, false
 -- the ghost car now
-local gc = { spawned = false, sendT = 0, flagT = 0, ii = 1, lastGt = -1 }
+local gc = { spawned = false, sendT = 0, flagT = 0, ii = 1, ri = 1, lastGt = -1 }
 
 local function api()
   local a = rawget(_G, 'beamngEarth_api')
@@ -188,11 +190,11 @@ function M.ui(cmd, arg)
   end
 end
 
-local function sendGhost(m)                -- the run's ghost so far, for the record m = { route, rev, t } (the server checks)
+local function sendGhost(m)                -- the run's ghost so far, for its result m = { route, rev, t } (the server checks)
   local car = not carBad and carVeh and #carS > 1 and #carS <= CAR_MAX
     and { v = carVeh, p = table.concat(carS, ';'), i = carI } or nil
   local box = #samples <= GHOST_MAX and table.concat(samples, ';') or nil
-  local data = box and jsonEncode({ d = box, car = car })
+  local data = box and jsonEncode({ d = box, car = car, rs = #resets > 0 and resets or nil })
   if not data then return end
   local id, n = tostring(os.time()) .. '-' .. tostring(math.random(1000000)), math.ceil(#data / CHUNK)
   for i = 1, n do
@@ -387,7 +389,7 @@ local function carSpawn(x, y, z, rot)
     pushUi()
     return msg('BeamRace: the ghost car failed (' .. tostring(err) .. '), showing the box', 8)
   end
-  gc.spawned, gc.ii, gc.lastGt, gc.flagT = true, 1, -1, 0
+  gc.spawned, gc.ii, gc.ri, gc.lastGt, gc.flagT = true, 1, 1, -1, 0
 end
 
 local function carUpdate(a, p, gt, dtReal, parked)
@@ -417,12 +419,21 @@ local function carUpdate(a, p, gt, dtReal, parked)
     if not gc.spawned then return end
   end
   local c = ghost.car
-  if parked then gc.lastGt, gc.ii = -1, 1 end      -- (its inputs from GO on)
-  if gt < gc.lastGt then gc.ii = 1 end              -- (played again from the start: from its first, full input state)
+  if parked then gc.lastGt, gc.ii, gc.ri = -1, 1, 1 end   -- (its inputs from GO on)
+  if gt < gc.lastGt then gc.ii, gc.ri = 1, 1 end   -- (played again from the start: from its first, full input state)
   gc.lastGt = gt
   while not parked and c.i[gc.ii] and c.i[gc.ii][1] <= gt do
     if next(c.i[gc.ii][2]) then g('MPInputsGE').handle('i:' .. SID .. ':' .. jsonEncode(c.i[gc.ii][2])) end
     gc.ii = gc.ii + 1
+  end
+  -- (the run's car was reset there: BeamMP's reset of a remote car, onto its pose right after, repaired)
+  while not parked and ghost.rs and ghost.rs[gc.ri] and ghost.rs[gc.ri] <= gt do
+    local rx, ry, rz, rq = carPose(a, ghost.rs[gc.ri] + CAR_DT)
+    if rx then
+      g('MPVehicleGE').handle('r:' .. SID .. ':' .. jsonEncode({ pos = { x = rx, y = ry, z = rz },
+        rot = { x = rq[1], y = rq[2], z = rq[3], w = rq[4] } }))
+    end
+    gc.ri, gc.flagT = gc.ri + 1, 0                  -- (and its ghost flag again: the reset turns it off)
   end
   gc.flagT = gc.flagT - dtReal
   if gc.flagT <= 0 then                             -- (the ghost flag again now and then: a reset turns it off)
@@ -484,7 +495,7 @@ end
 local function go()
   freeze(false)
   state, t, nextCp, splits, samples, clockT, driven, prevP = 'running', 0, 3, {}, {}, 0, 0, nil
-  carS, carI, carLast, carBad, bucket = {}, { { 0, {} } }, nil, false, nil
+  carS, carI, carLast, carBad, bucket, resets = {}, { { 0, {} } }, nil, false, nil, {}
   for k, v in pairs(inputs) do carI[1][2][k] = v end     -- (the inputs as they are: BeamMP sends only changes)
   carVeh = spawnInfo()
   send('brcProgress', { route = route.name, rev = route.rev, id = route.id, cp = 0, t = 0 })
@@ -618,6 +629,9 @@ local function onGhost(data)
   local meta, forReplay = ghostIn.meta, ghostIn.replay
   ghostIn = nil
   if type(all) ~= 'table' or type(all.d) ~= 'string' then return end
+  local rs = {}
+  for _, v in ipairs(type(all.rs) == 'table' and all.rs or {}) do if type(v) == 'number' then rs[#rs + 1] = v end end
+  table.sort(rs)
   local s = {}
   for a, b, c, e in all.d:gmatch('([^,;]+),([^,;]+),([^,;]+),([^,;]+)') do
     s[#s + 1] = { tonumber(a), tonumber(b), tonumber(c), tonumber(e) }
@@ -626,10 +640,10 @@ local function onGhost(data)
   if forReplay then
     if replay then
       local c = parseCar(all.car)
-      replay.s, replay.car = s, c and c.v
+      replay.s, replay.car, replay.rs, replay.ri = s, c and c.v, rs, 1
     end
   else
-    ghost = { by = meta.by, t = meta.t, splits = meta.splits, s = s, car = parseCar(all.car) }
+    ghost = { by = meta.by, t = meta.t, splits = meta.splits, s = s, car = parseCar(all.car), rs = rs }
   end
 end
 
@@ -688,10 +702,9 @@ end
 
 local function finish()
   send('brcResult', { route = route.name, rev = route.rev, id = route.id, t = t, splits = splits, dist = driven })
-  -- the ghost goes up only when this run beats the best we were given (the server keeps only a record's): now, for a
-  -- start right away, and again with the run past the finish (TAIL)
-  if not route.best or t < route.best then
-    route.best = t
+  -- the ghost goes up only when this run makes the scoreboard (the server keeps only those runs'): now, for a start
+  -- right away, and again with the run past the finish (TAIL)
+  if not route.cut or t < route.cut then
     tail = { route = route.name, rev = route.rev, t = t }
     sendGhost(tail)
   end
@@ -762,6 +775,15 @@ local function follow(a, from, reset)      -- our car along the replayed run fro
   carLua(string.format('ai.startFollowing(%s, %s, 1, %q)', g('serialize')(path), from, reset and 'alwaysReset' or 'never'))
 end
 
+local function repairAt(a, tr)            -- (the replayed run's car was reset there: ours too, onto its pose right after)
+  local s = replay.s[math.min(#replay.s, math.floor(tr / GHOST_DT) + 2)]
+  local sp, veh, q = g('spawn'), g('getPlayerVehicle') and g('getPlayerVehicle')(0), g('quatFromDir')
+  local x, y, z = a.toGame(s[1], s[2], s[3])
+  if not (sp and veh and q and x) then return end
+  local h = math.rad(s[4])                  -- (safeTeleport resets the car: repaired)
+  pcall(sp.safeTeleport, veh, vec3(x, y, z), q(vec3(math.sin(h), math.cos(h), 0), vec3(0, 0, 1)))
+end
+
 local function watched(name)               -- the driver's car, once it is near (BeamNG.Earth keeps far cars away)
   local mv = g('MPVehicleGE')
   for _, v in pairs(mv and mv.getVehicles and mv.getVehicles() or {}) do
@@ -808,6 +830,11 @@ local function updateReplay(a, p, dt)
     if r.drive then follow(a, 0, true) end  -- (alwaysReset: script AI sets the car on the run's start)
   elseif r.phase == 'drive' then
     if r.rebased then r.rebased = false follow(a, r.t, false) end   -- (BeamNG.Earth moved the world: anew from now)
+    while r.rs and r.rs[r.ri] and r.rs[r.ri] <= r.t do     -- (a crash there was reset: so is our car, then on)
+      repairAt(a, r.rs[r.ri])
+      r.ri = r.ri + 1
+      follow(a, r.t, false)
+    end
     if r.t > #r.s * GHOST_DT + 1 then endReplay() end
   elseif not r.out then                     -- (in the driver's car, again when it is spawned anew: its car swapped)
     local id, cur = watched(r.driver), g('be'):getPlayerVehicleID(0)
@@ -895,6 +922,10 @@ function M.onUpdate(dtReal, dtSim)
   local gt = (state == 'running' or state == 'done') and t or 0
   if ghost then carUpdate(a, p, gt, dtReal, held()) end            -- (held: parked over the grid, see CAR_PARK)
   if ghost and (ghostMode == 'box' or ghostMode == 'car' and (not gc.spawned or gc.parked)) then drawGhost(a, gt) end
+end
+
+function M.onVehicleResetted(id)          -- (our car reset during a run: R, recovery, after a crash)
+  if (state == 'running' or tail) and isMine(id) then resets[#resets + 1] = math.floor(t * 100) / 100 end
 end
 
 function M.onBeamNGEarthTeleported()

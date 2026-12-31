@@ -1,6 +1,6 @@
 # BeamRace
 
-Shared routes, one race at a time for everyone, one scoreboard and the best run's ghost, for
+Shared routes, one race at a time for everyone, a scoreboard of the 5 best runs with their ghosts, for
 [BeamNG.Earth](https://github.com/TecnaGamer/BeamNG.Earth) on your [BeamMP](https://beammp.com) server.
 
 ## Requirements
@@ -55,7 +55,7 @@ manager afterwards.
 
 ## Use
 
-Shared routes, one race at a time for everyone, one scoreboard and the best run's ghost, for BeamNG.Earth on your
+Shared routes, one race at a time for everyone, a scoreboard of the 5 best runs with their ghosts, for BeamNG.Earth on your
 BeamMP server.
 
 **UI app:** Escape → UI apps → add **BeamRace** (category BeamNG.Earth). Pick a route under **Routes** (tabs: your own
@@ -63,8 +63,9 @@ BeamMP server.
 and **Teleport** (to its spawn point) mean that one, and someone's start moves everyone to theirs. The main view shows
 your clock, last time and the record, and during a race the standings and **End race**. **Save route** saves the GPS
 route; your own routes are deleted in the list (click twice), the shipped ones cannot be. Above 20 km/h the app fades out (in a race the clock stays) and
-comes back below 15 km/h. The ghost button cycles **car → box → off**. In **Routes**, **▶** replays a route's record
-run (below); **Replays for everyone** there makes it a replay everyone watches.
+comes back below 15 km/h. The ghost button cycles **car → box → off**. In **Routes**, **›** opens a route's details:
+its scoreboard (the 5 best runs, a driver may hold several), each run with **▶** to replay it (below), and **Replays
+for everyone**, which makes it a replay everyone watches.
 
 Or in chat:
 
@@ -73,9 +74,9 @@ Or in chat:
 | `/race save NAME` | save the route planned on the BeamNG.Earth map (stops, below) |
 | `/race NAME` | start a race on it: everyone is lined up behind the start line and held till 3-2-1-GO; the clock runs from GO |
 | `/race stop` | end the race (anyone can) |
-| `/race list`, `/race top NAME` | the routes; a route's scoreboard |
+| `/race list`, `/race top NAME` | the routes; a route's scoreboard (its 5 best runs) |
 | `/race ghost`, `/race delete NAME` | ghost car / box / off; delete a route |
-| `/race replay NAME`, `/race replayall NAME` | replay the record run in your car; the same with everyone watching |
+| `/race replay NAME [N]`, `/race replayall NAME [N]` | replay the record run (or the scoreboard's Nth) in your car; the same with everyone watching |
 
 - Only one race runs at a time. **Start** (anyone) lines everyone up anew, in a new random order, and discards the
   runs under way; it may be another route. It is refused while someone else's run has been going for more than
@@ -116,12 +117,14 @@ through cars, all other cars collide as usual, and it is drawn half see-through.
 the countdown (the box on the grid meanwhile) and starts at GO. Records set before it have no car recording: the box.
 A record run is recorded on for 30 s past the finish, so its ghost drives on (or crashes) after the line; it goes up at
 the finish and again with those 30 s (sooner on a teleport, a new start or the race ended). A new record's ghost
-reaches the others at the next race start.
+reaches the others at the next race start. Every run on the scoreboard keeps its ghost (you race the record's); one
+pushed off loses it. Resets of your car during a run (after a crash, say) are recorded with it: the ghost car and a
+replay are reset and repaired there too, so a hard crash does not leave them stuck.
 
-**Replay:** with no race on, a route's record run is driven again in your car by BeamNG's script AI (positions over
+**Replay:** with no race on, a run from a route's scoreboard is driven again in your car by BeamNG's script AI (positions over
 time, real physics): you are teleported to the first place on the grid and it drives the run, the 30 s past the finish
 included, then lets go of the car (**End replay** or a teleport sooner); its start and finish lines are drawn as in a
-race. For the replay your car is swapped for the record's (BeamMP records only: older and single-player ones have no
+race. For the replay your car is swapped for the run's (BeamMP runs only: older and single-player ones have no
 car recording, so it stays yours), and you get your own back after; it collides as any car. **For everyone** (the option): everyone is brought behind the driven car and watches from it once
 it is near; meanwhile all other cars (theirs, parked on the grid) are pass-through, so the replay cannot hit them.
 No race starts till it is over or someone ends it (`/race stop`).
@@ -138,5 +141,5 @@ No race starts till it is over or someone ends it (`/race stop`).
 | `test.sh`, `test.lua` | offline check: the real plugin and two client copies against a fake BeamMP and BeamNG.Earth (bash, e.g. Git Bash on Windows; needs `luajit`, `lua5.4` and a BeamNG.drive install for its JSON decoder: `BEAMNG_DIR`, default Steam's on Linux; `LUAJIT`, `LUA54` name other binaries) |
 | `install.sh`, `install.ps1` | build and install (`BEAMMP_SERVER` / `-Server`); the bash one tests first |
 
-Data on the server: `Resources/Server/BeamRace/data.json` (routes, times) and `ghosts/` (the record runs).
+Data on the server: `Resources/Server/BeamRace/data.json` (routes, times) and `ghosts/` (the scoreboard runs).
 

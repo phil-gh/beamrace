@@ -41,3 +41,7 @@ Short record of the work so far (Dec 2026).
     drive raced by the gates alone; the next two checkpoints drawn as yellow gates; the GPS given 10 stops at a time,
     so shipped routes take 64 points. Nordschleife AI lap in game: works up to BeamNG.Earth's bridge steps, hence
     bridge to gantry beside the full lap.
+20. **Scoreboard and resets:** each route keeps its 5 best runs (a driver may hold several), each with its ghost; a
+    route's details in the UI app list them, each to replay (▶ moved there; `/race replay NAME N`). A car's resets
+    during a run are recorded, and the ghost car and replays are reset and repaired there: a hard crash no longer
+    leaves a replayed car unable to drive. Records from before become the first run, their ghosts kept.

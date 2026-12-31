@@ -1,6 +1,6 @@
--- BeamRace (server plugin): shared routes, one race at a time for everyone, one scoreboard and the best run's ghost.
+-- BeamRace (server plugin): shared routes, one race at a time for everyone, a scoreboard of the best runs and their ghosts.
 -- Players use the BeamRace UI app or type /race commands in chat; the client mod (beamrace.zip in Resources/Client)
--- does the driving side. Data: data.json (routes and times) and ghosts/<route>.json beside this file.
+-- does the driving side. Data: data.json (routes and times) and ghosts/<route>.<run id>.json beside this file.
 local DIR = 'Resources/Server/BeamRace'
 local DATA = DIR .. '/data.json'
 local CHUNK = 16000              -- bytes of ghost data per message (the client's too)
@@ -11,6 +11,7 @@ local R = 25                     -- m: the client's checkpoint radius
 local SPAWN_MAX = 200            -- m: the spawn point at most this far from the start line
 local LOAD_MAX = 30              -- s: the countdown starts then, ready or not
 local RUN_KEEP = 20              -- s: a run going longer is not thrown away by someone else's start
+local TOP = 5                    -- runs on a route's scoreboard, each with its ghost (a driver may hold several)
 local TIMING = 2                 -- times are from a standing start at GO (older ones ran from the start line: dropped)
 -- a route's points: spawn point, start line, checkpoints..., finish line (v = 2; a route saved before has no spawn
 -- point and is not raced: save it again)
@@ -44,7 +45,12 @@ local function writeFile(path, text)        -- (a tmp file and a rename: a crash
   os.rename(path .. '.tmp', path)
 end
 local function save() writeFile(DATA, encode(db)) end
-local function ghostPath(name) return DIR .. '/ghosts/' .. name .. '.json' end
+local function ghostPath(name, id) return DIR .. '/ghosts/' .. name .. (id and '.' .. id or '') .. '.json' end
+local function dropGhosts(name, r)          -- (the route gone, replaced or its times dropped)
+  for _, e in ipairs(r.top or {}) do os.remove(ghostPath(name, e.id)) end
+  os.remove(ghostPath(name))                -- (a ghost from before the scoreboard)
+  r.top = {}
+end
 
 local function say(pid, text) MP.SendChatMessage(pid, '[race] ' .. text) end
 local function fmt(s) return string.format('%d:%06.3f', math.floor(s / 60), s % 60) end
@@ -63,13 +69,6 @@ local function dist(lat1, lon1, lat2, lon2)
   return 6371000 * math.sqrt(x * x + y * y)
 end
 
-local function ranking(r)
-  local list = {}
-  for name, e in pairs(r.times) do list[#list + 1] = { name = name, t = e.t } end
-  table.sort(list, function(a, b) return a.t < b.t end)
-  return list
-end
-
 local function describe(name, r)
   local km = r.dist and string.format('%.1f km, ', r.dist / 1000) or ''
   local best = r.best and string.format(', best %s by %s', fmt(r.best.t), r.best.by) or ', no times yet'
@@ -82,10 +81,11 @@ end
 local function stateMsg()
   local routes = {}
   for name, r in pairs(db.routes) do
-    local v2 = r.v == 2
+    local v2, top = r.v == 2, {}
+    for i, e in ipairs(r.top) do top[i] = { by = e.by, t = e.t, date = e.date } end
     routes[#routes + 1] = { name = name, rev = r.rev, by = r.by, cps = #r.points - 3, dist = r.dist, old = not v2,
       spawn = v2 and r.points[1] or nil, start = v2 and r.points[2] or nil,
-      best = r.best and { by = r.best.by, t = r.best.t }, kind = r.kind }
+      best = r.best and { by = r.best.by, t = r.best.t }, kind = r.kind, top = top }
   end
   table.sort(routes, function(a, b) return a.name < b.name end)
   local race
@@ -104,10 +104,11 @@ local function stateMsg()
 end
 local function broadcast(pid) MP.TriggerClientEvent(pid or -1, 'brcState', stateMsg()) end
 
--- the record run's ghost as sent: its data, the number of chunks and their meta, or nil
-local function ghostData(name, r)
-  local g = r.best and decode(readFile(ghostPath(name)))
-  local data = g and type(g.d) == 'string' and #g.d > 0 and encode({ d = g.d, car = g.car })
+-- a scoreboard run's ghost as sent (k: its place, 1 the record): its data, the number of chunks and their meta, or nil
+local function ghostData(name, r, k)
+  local e = r.top[k or 1]
+  local g = e and decode(readFile(ghostPath(name, e.id)))
+  local data = g and type(g.d) == 'string' and #g.d > 0 and encode({ d = g.d, car = g.car, rs = g.rs })
   if not data then return nil, 0 end
   local n = math.ceil(#data / CHUNK)
   return data, n, { by = g.by, t = g.t, splits = g.splits, n = n }
@@ -118,7 +119,7 @@ local function sendGhost(pid, data, n)
   end
 end
 
--- everyone to the start: in a random order behind the start line; each gets the route and the best run's ghost
+-- everyone to the start: in a random order behind the start line; each gets the route and the record run's ghost
 local function lineUp(name, r, by)
   starts = starts + 1
   active = { id = starts, name = name, rev = r.rev, by = by, runs = {}, waiting = {}, deadline = os.time() + LOAD_MAX }
@@ -129,8 +130,9 @@ local function lineUp(name, r, by)
     order[i], order[j] = order[j], order[i]
   end
   local data, n, meta = ghostData(name, r)
-  local load = { id = starts, name = name, rev = r.rev, points = r.points, best = r.best and r.best.t, ghost = meta,
-    gps = r.gps }
+  -- (cut: a run must beat it for the scoreboard, so only then is its ghost sent up)
+  local load = { id = starts, name = name, rev = r.rev, points = r.points, cut = #r.top >= TOP and r.top[TOP].t or nil,
+    ghost = meta, gps = r.gps }
   for slot, pid in ipairs(order) do
     -- (not one still loading the mods, or without them: it would hold everyone for LOAD_MAX)
     active.waiting[pid] = up[pid]
@@ -140,13 +142,13 @@ local function lineUp(name, r, by)
   end
 end
 
--- a record run replayed: script AI drives it in the asking player's car (swapped for the record's); for everyone, the
--- others are brought there to watch from that car
-local function replayRun(pid, name, r, all)
+-- a scoreboard run replayed (k: its place): script AI drives it in the asking player's car (swapped for the run's); for
+-- everyone, the others are brought there to watch from that car
+local function replayRun(pid, name, r, all, k)
   if active then return say(pid, 'a race is on: replays are for when there is none') end
   if replay then return say(pid, 'a replay for everyone is on (/race stop ends it)') end
-  local data, n, meta = ghostData(name, r)
-  if not data then return say(pid, name .. ' has no record run to replay') end
+  local data, n, meta = ghostData(name, r, k)
+  if not data then return say(pid, name .. ' has no run ' .. (k and '#' .. k .. ' ' or '') .. 'to replay') end
   local me = MP.GetPlayerName(pid)
   local msg, slot = { name = name, points = r.points, ghost = meta, driver = me, all = all, gps = r.gps }, 1
   for p in pairs(all and MP.GetPlayers() or { [pid] = me }) do
@@ -158,7 +160,8 @@ local function replayRun(pid, name, r, all)
   end
   if all then
     replay = { by = pid, name = name }
-    say(-1, me .. ' replays the record run on ' .. name .. ' for everyone (/race stop ends it)')
+    local which = (k or 1) == 1 and 'the record run' or string.format('run #%d (%s)', k, meta.by)
+    say(-1, me .. ' replays ' .. which .. ' on ' .. name .. ' for everyone (/race stop ends it)')
   end
 end
 local function endReplay()
@@ -192,12 +195,17 @@ local HELP = {
   '  the destination the finish (save before driving there: a stop reached is gone)',
   '/race NAME - everyone is lined up behind the start line, held till 3-2-1-GO (again: a new start)',
   '/race stop - end the race (or a replay);  /race ghost - ghost car / box / off;  /race delete NAME',
-  '/race replay NAME - the record run, driven again by script AI;  /race replayall NAME - the same, everyone watching',
+  '/race replay NAME [N] - the record run (or the scoreboard\'s Nth), driven again by script AI;',
+  '  /race replayall NAME [N] - the same, everyone watching',
   'or use the BeamRace UI app (UI apps: add "BeamRace")',
 }
 
 local function command(pid, cmd, arg)
-  local name = arg:lower()
+  local name, k = arg:lower(), nil
+  if cmd == 'replay' or cmd == 'replayall' then      -- (NAME N: the scoreboard's Nth run)
+    local nm, place = name:match('^(%S+)%s+(%d+)$')
+    if nm then name, k = nm, tonumber(place) end
+  end
   if cmd == '' or cmd == 'help' then
     for _, l in ipairs(HELP) do say(pid, l) end
   elseif cmd == 'state' then
@@ -233,23 +241,20 @@ local function command(pid, cmd, arg)
     if not r then return say(pid, 'no route "' .. arg .. '" (/race list)') end
     if cmd == 'top' then
       say(pid, describe(name, r))
-      for i, e in ipairs(ranking(r)) do
-        if i > 10 then break end
-        say(pid, string.format('%d. %s  %s', i, fmt(e.t), e.name))
-      end
+      for i, e in ipairs(r.top) do say(pid, string.format('%d. %s  %s', i, fmt(e.t), e.by)) end
     elseif cmd == 'delete' and r.kind then
       say(pid, name .. ' ships with BeamRace: it cannot be deleted')
     elseif cmd == 'delete' then
       if active and active.name == name then endRace('the race on ' .. name .. ' ended: its route was deleted') end
+      dropGhosts(name, r)
       db.routes[name] = nil
-      os.remove(ghostPath(name))
       save()
       say(-1, MP.GetPlayerName(pid) .. ' deleted ' .. name)
       broadcast()
     elseif r.v ~= 2 then
       say(pid, name .. ' was saved before spawn points: save it again')
     elseif cmd == 'replay' or cmd == 'replayall' then
-      replayRun(pid, name, r, cmd == 'replayall')
+      replayRun(pid, name, r, cmd == 'replayall', k)
     elseif replay then
       say(pid, 'a replay for everyone is on: /race stop ends it')
     else                                             -- (a race on or not: a new start, whoever asks ...)
@@ -297,9 +302,9 @@ local function onRoute(pid, d)
   end
   if active and active.name == d.name then endRace('the race on ' .. d.name .. ' ended: its route was replaced') end
   local old = db.routes[d.name]
+  if old then dropGhosts(d.name, old) end
   db.routes[d.name] = { v = 2, by = MP.GetPlayerName(pid), rev = (old and old.rev or 0) + 1, points = pts,
-    dist = num(d.dist, 0, 1e7) and d.dist or nil, times = {} }
-  os.remove(ghostPath(d.name))
+    dist = num(d.dist, 0, 1e7) and d.dist or nil, times = {}, top = {} }
   save()
   say(-1, (old and 'replaced: ' or 'new route: ') .. describe(d.name, db.routes[d.name]) .. '  (/race ' .. d.name .. ')')
   broadcast()
@@ -318,8 +323,8 @@ local function onProgress(pid, d)
   broadcast()
 end
 
--- a record run's ghost, after its result: at the finish, and again with the run past it (the client's TAIL)
--- { d = box track "lat,lon,alt,hdg;...", car = real-car recording or nil }
+-- a scoreboard run's ghost, after its result: at the finish, and again with the run past it (the client's TAIL)
+-- { d = box track "lat,lon,alt,hdg;...", car = real-car recording or nil, rs = s into the run the car was reset }
 local function onGhost(pid, d)
   if not (d and type(d.id) == 'string' and num(d.n, 1, math.ceil(GHOST_MAX_BYTES / CHUNK)) and num(d.i, 1, d.n)
           and d.i % 1 == 0 and d.n % 1 == 0 and type(d.d) == 'string' and #d.d <= CHUNK and type(d.route) == 'string'
@@ -330,11 +335,13 @@ local function onGhost(pid, d)
   if p.got < p.n then return end
   pending[pid] = nil
   local r, who, g = db.routes[d.route], MP.GetPlayerName(pid), decode(table.concat(p.parts))
-  -- (the record's own run only: still the record, by them, of that time)
-  if not (r and d.rev == r.rev and r.best and r.best.by == who and r.best.t == d.t and type(g) == 'table'
-          and type(g.d) == 'string' and g.d:match('^[%d%.,;%-]*$')) then return end
-  writeFile(ghostPath(d.route), encode({ by = who, t = d.t, splits = r.best.splits, d = g.d,
-    car = type(g.car) == 'table' and g.car or nil }))
+  local e                                   -- (a run on the scoreboard only: by them, of that time)
+  for _, x in ipairs(r and d.rev == r.rev and r.top or {}) do if x.by == who and x.t == d.t then e = x end end
+  if not (e and type(g) == 'table' and type(g.d) == 'string' and g.d:match('^[%d%.,;%-]*$')) then return end
+  local rs = type(g.rs) == 'table' and #g.rs <= 1000 and g.rs or nil
+  for _, v in ipairs(rs or {}) do if not num(v, 0, 86400) then rs = nil break end end
+  writeFile(ghostPath(d.route, e.id), encode({ by = who, t = d.t, splits = e.splits, d = g.d,
+    car = type(g.car) == 'table' and g.car or nil, rs = rs }))
 end
 
 local function onResult(pid, d)
@@ -346,12 +353,19 @@ local function onResult(pid, d)
     if not (num(v, 0, d.t + 0.001) and (i == 1 or v >= s[i - 1])) then return end
   end
   local who = MP.GetPlayerName(pid)
-  local prev, record = r.times[who], not r.best or d.t < r.best.t
+  local prev, record, place = r.times[who], not r.best or d.t < r.best.t, nil
   if not prev or d.t < prev.t then r.times[who] = { t = d.t, splits = s, date = os.time() } end
+  if #r.top < TOP or d.t < r.top[#r.top].t then          -- (onto the scoreboard: its ghost follows, onGhost)
+    r.seq = (r.seq or 0) + 1
+    local e = { id = r.seq, by = who, t = d.t, splits = s, date = os.time() }
+    r.top[#r.top + 1] = e
+    table.sort(r.top, function(a, b) return a.t < b.t end)
+    while #r.top > TOP do os.remove(ghostPath(d.route, table.remove(r.top).id)) end
+    for i, x in ipairs(r.top) do if x == e then place = i end end
+  end
   if record then
     r.best = { by = who, t = d.t, splits = s }
     r.dist = num(d.dist, 0, 1e7) and d.dist or r.dist     -- (the record run's distance driven)
-    os.remove(ghostPath(d.route))                         -- (the new record's follows: onGhost)
   end
   save()
   if active and active.id == d.id and active.name == d.route and active.rev == r.rev then   -- (the time counts anyway)
@@ -359,10 +373,9 @@ local function onResult(pid, d)
     active.runs[who] = e
     e.cp, e.t, e.run, e.best = #r.points - 2, d.t, false, math.min(e.best or d.t, d.t)
   end
-  local place = 0
-  for i, e in ipairs(ranking(r)) do if e.name == who then place = i end end
-  local note = record and 'new record!' or (prev and d.t < prev.t) and ('personal best, #' .. place)
-    or prev and string.format('+%.3f on their best', d.t - prev.t) or ('#' .. place)
+  local note = record and 'new record!' or (prev and d.t < prev.t) and 'personal best'
+    or prev and string.format('+%.3f on their best', d.t - prev.t) or 'first time'
+  if place and not record then note = note .. ', #' .. place .. ' of the top ' .. TOP end
   say(-1, string.format('%s: %s in %s (%s)', who, d.route, fmt(d.t), note))
   broadcast()
 end
@@ -417,10 +430,21 @@ end
 if db.timing ~= TIMING then                           -- (the routes stay)
   for name, r in pairs(db.routes) do
     r.times, r.best = {}, nil
-    os.remove(ghostPath(name))
+    dropGhosts(name, r)
   end
   db.timing = TIMING
   save()
+end
+for name, r in pairs(db.routes) do                    -- (from before the scoreboard: the record its first run)
+  if not r.top then
+    r.top = {}
+    if r.best then
+      r.seq, r.top[1] = 1, { id = 1, by = r.best.by, t = r.best.t, splits = r.best.splits,
+        date = r.times[r.best.by] and r.times[r.best.by].date }
+      os.rename(ghostPath(name), ghostPath(name, 1))
+    end
+    save()
+  end
 end
 -- the routes shipped beside this file (presets.json): added if missing, never deleted nor overwritten (kind set)
 do
@@ -428,7 +452,7 @@ do
   for name, r in pairs(p and type(p.routes) == 'table' and p.routes or {}) do
     if not db.routes[name] and validName(name) and type(r.points) == 'table'
         and #r.points >= 3 and #r.points <= MAX_GATES then
-      db.routes[name] = { v = 2, by = 'BeamRace', rev = 1, points = r.points, dist = r.dist, gps = r.gps, times = {},
+      db.routes[name] = { v = 2, by = 'BeamRace', rev = 1, points = r.points, dist = r.dist, gps = r.gps, times = {}, top = {},
         kind = r.kind == 'scenic' and 'scenic' or 'road' }    -- (the routes menu's tab; the players' own: none)
       added = true
     end

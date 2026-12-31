@@ -1,5 +1,5 @@
-// BeamRace UI app: clock and Start for the selected route, the race's standings; own pages for the route list and for
-// saving the GPS route. Lua side: lua/ge/extensions/beamrace.lua (M.ui; hooks BeamRaceState / BeamRaceClock).
+// BeamRace UI app: clock and Start for the selected route, the race's standings; own pages for the route list, a route's
+// details (its scoreboard, each run replayed) and for saving the GPS route. Lua side: lua/ge/extensions/beamrace.lua (M.ui; hooks BeamRaceState / BeamRaceClock).
 angular.module('beamng.apps')
 .directive('beamRace', [function () {
   var FADE = 20 / 3.6, BACK = 15 / 3.6   // m/s: fades out above, back below (apart: no flicker)
@@ -34,6 +34,8 @@ angular.module('beamng.apps')
     '.br-app .br-opt{display:flex;align-items:center;gap:6px;margin:4px 0 8px;font-size:13px;cursor:pointer}' +
     '.br-app .br-opt input{width:18px;height:18px;margin:0;accent-color:#f80}' +
     '.br-app small{opacity:.6;font-weight:400;white-space:nowrap}' +
+    '.br-app .br-top{display:flex;align-items:center;gap:8px;font-size:14px;font-variant-numeric:tabular-nums;margin-bottom:4px}' +
+    '.br-app .br-top button{flex:none;min-width:44px;min-height:36px}' +
     '.br-app input[type=text]{all:unset;box-sizing:border-box;width:100%;min-height:44px;padding:8px 10px;border-radius:8px;background:rgba(255,255,255,.12);font-size:16px;cursor:text}' +
     // (driving: all of it fades out; in a race the clock stays, without the box)
     '.br-app,.br-app .br-page>*{transition:opacity .5s,background-color .5s}' +
@@ -82,12 +84,28 @@ angular.module('beamng.apps')
                 '<small ng-if="!r.old">{{ r.dist ? (r.dist / 1000).toFixed(1) + \' km · \' : \'\' }}{{ r.best ? fmt(r.best.t) + \' \' + r.best.by : \'no time yet\' }}</small>' +
                 '<small ng-if="r.old">old: save it again</small>' +
               '</button>' +
-              '<button class="br-del" ng-click="ui(\'replay\', r.name)" ng-disabled="r.old || !r.best || s.race || s.replay || held()" title="replay the record run: script AI drives it in the record\'s car (everyone watching, with the option below)">▶</button>' +
+              '<button class="br-del" ng-click="details(r.name)" ng-disabled="r.old" title="its scoreboard: the best runs, each to replay">›</button>' +
               '<button class="br-del" ng-if="!r.kind" ng-class="{\'br-red\': sure === r.name}" ng-click="del(r.name)">{{ sure === r.name ? \'Delete?\' : \'✕\' }}</button>' +
             '</div>' +
           '</div>' +
-          '<label class="br-opt"><input type="checkbox" ng-checked="s.everyone" ng-click="ui(\'everyone\')"> Replays for everyone</label>' +
           '<div class="br-buttons"><button ng-click="open(\'main\')">Back</button></div>' +
+        '</div>' +
+
+        '<div class="br-page" ng-if="view === \'details\'">' +
+          '<div class="br-head"><b style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">{{ d().name }}</b>' +
+            '<small>{{ d().dist ? (d().dist / 1000).toFixed(1) + \' km · \' : \'\' }}{{ d().cps }} CP · by {{ d().by }}</small></div>' +
+          '<div class="br-list">' +
+            '<div class="br-status" ng-if="!d().top.length">no times yet</div>' +
+            '<div class="br-top" ng-repeat="e in d().top">' +
+              '<span style="opacity:.6">{{ $index + 1 }}.</span><b>{{ fmt(e.t) }}</b>' +
+              '<span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">{{ e.by }}</span>' +
+              '<small>{{ day(e.date) }}</small>' +
+              '<button ng-click="ui(\'replay\', d().name + \' \' + ($index + 1))" ng-disabled="s.race || s.replay || held()" title="replay this run: script AI drives it in its car (everyone watching, with the option below)">▶</button>' +
+            '</div>' +
+          '</div>' +
+          '<label class="br-opt"><input type="checkbox" ng-checked="s.everyone" ng-click="ui(\'everyone\')"> Replays for everyone</label>' +
+          '<div class="br-buttons"><button ng-click="open(\'routes\')">Back</button>' +
+            '<button class="br-go" ng-click="pick(d().name)">Pick {{ d().name }}</button></div>' +
         '</div>' +
 
         '<div class="br-page" ng-if="view === \'save\'">' +
@@ -120,8 +138,9 @@ angular.module('beamng.apps')
       scope.inTab = function (r) { return (r.kind || 'user') === scope.tab }
       scope.setTab = function (t) { scope.tab = t }     // (not tab = t in the template: ng-if's own scope would keep it)
       scope.open = function (view) {
-        var r = view === 'routes' && named(scope.s.selected)
+        var r = view === 'routes' && named(scope.shown || scope.s.selected)
         if (r) scope.tab = r.kind || 'user'                // (the picked route's tab)
+        if (view !== 'details') scope.shown = null
         scope.view = view
         scope.sure = null
         if (view !== 'save') scope.typing(false)
@@ -148,6 +167,9 @@ angular.module('beamng.apps')
         return s.selected ? 'Ready' : 'No route picked'
       }
       scope.pick = function (name) { lua('select', name); scope.open('main') }
+      scope.details = function (name) { scope.open('details'); scope.shown = name }
+      scope.d = function () { return named(scope.shown) || { top: [] } }   // (gone meanwhile, deleted: an empty page)
+      scope.day = function (s) { return s ? new Date(s * 1000).toISOString().slice(0, 10) : '' }
       scope.del = function (name) {
         if (scope.sure !== name) { scope.sure = name; return }
         scope.sure = null
@@ -174,6 +196,7 @@ angular.module('beamng.apps')
           data = data || {}
           // (an empty Lua table comes as {}: lists made lists)
           data.routes = Array.isArray(data.routes) ? data.routes : []
+          data.routes.forEach(function (r) { if (!Array.isArray(r.top)) r.top = [] })
           if (data.race && !Array.isArray(data.race.standings)) data.race.standings = []
           scope.s = data
         })
