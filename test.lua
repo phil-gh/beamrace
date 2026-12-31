@@ -70,7 +70,7 @@ dofile(SRC .. '/server/main.lua')
 -- a fake player: its own copy of the client mod, of beamngEarth_api and of BeamMP's client side
 local function newClient(pid, name, lat, lon)
   local c = { pid = pid, name = name, lat = lat, lon = lon, hdg = 0, speed = 0, handlers = {}, chat = {}, msgs = {},
-    labels = {}, pos = {}, inp = {}, veh = {}, fast = {}, ui = {}, tps = {}, vlua = {}, entered = {}, swaps = {} }
+    labels = {}, pos = {}, inp = {}, veh = {}, fast = {}, ui = {}, tps = {}, vlua = {}, entered = {}, swaps = {}, fastTo = {} }
   c.api = {
     version = function() return 1 end, ready = function() return true end, rebasing = function() return false end,
     pose = function() return { lat = c.lat, lon = c.lon, alt = 100, heading = c.hdg, speed = c.speed } end,
@@ -111,7 +111,7 @@ local function newClient(pid, name, lat, lon)
   env.guihooks = { trigger = function(n, d) c.ui[n] = d end }
   -- BeamMP's client, as far as the ghost car uses it
   env.be = { getPlayerVehicleID = function() return c.inVeh or 1 end,
-    queueObjectFastLua = function(_, id, s) c.fast[#c.fast + 1] = s end,
+    queueObjectFastLua = function(_, id, s) c.fast[#c.fast + 1], c.fastTo[#c.fastTo + 1] = s, id end,
     enterVehicle = function(_, _, o) c.entered[#c.entered + 1], c.inVeh = o.id, o.id end }
   env.serialize = enc
   env.positionGE = { handle = function(raw) c.pos[#c.pos + 1] = raw end, sendVehiclePosRot = function() end }
@@ -419,10 +419,21 @@ check(alice.teleported and uiState(alice).replay == 'loop-1' and last(alice):fin
   'replay for everyone: Alice brought there')
 frames({ alice, friend }, 5)
 check(#alice.entered == 0, 'the driver\'s car not near yet: not watched yet')
-alice.others = { ['1-0'] = { ownerName = 'Friend', isLocal = false, gameVehicleID = 77 } }
+alice.others = { ['1-0'] = { ownerName = 'Friend', isLocal = false, gameVehicleID = 77 },
+  ['0-0'] = { ownerName = 'Alice', isLocal = true, gameVehicleID = 1 } }
+friend.others = { ['0-0'] = { ownerName = 'Alice', isLocal = false, gameVehicleID = 55 },
+  ['1-0'] = { ownerName = 'Friend', isLocal = true, gameVehicleID = 1 } }
+alice.fast, alice.fastTo, friend.fast, friend.fastTo = {}, {}, {}, {}
 frames({ alice, friend }, 0.2)
 alice.others['1-0'].gameVehicleID = 78                    -- (spawned anew: Friend's car swapped for the record's)
 frames({ alice, friend }, 0.1)
+local function ghosted(c, on)
+  local ids = {}
+  for i, s in ipairs(c.fast) do if s == 'obj:setGhostEnabled(' .. tostring(on) .. ')' then ids[c.fastTo[i]] = true end end
+  return ids
+end
+check(ghosted(alice, true)[1] and not ghosted(alice, true)[77] and ghosted(friend, true)[55] and not ghosted(friend, true)[1],
+  'all cars but the driven one pass-through: the parked ones not in its way')
 check(alice.entered[1] == 77 and alice.entered[2] == 78 and #alice.entered == 2 and select(1, follows(alice)) == 0
   and select(1, follows(friend)) == 1,
   'Alice watches from Friend\'s car (again once it is respawned), which script AI drives')
@@ -432,8 +443,17 @@ alice.M.ui('replay', 'loop-1')
 check(lastMsg(alice):find('a replay when no race or replay is on'), 'no second replay')
 alice:say('/race stop')
 check(uiState(alice).replay == nil and uiState(friend).replay == nil and alice.entered[3] == 1, 'Stop ends it for everyone, Alice back in her car')
+check(ghosted(alice, false)[1] and ghosted(alice, false)[78] == nil and ghosted(friend, false)[55], 'and the cars solid again')
+-- BeamMP's 'skip other players' vehicles' switches a watcher straight out again: no fight over it
+friend.M.ui('replay', 'loop-1')
+alice.entered, alice.inVeh = {}, nil
+frames({ alice, friend }, 5)
+alice.inVeh = 1                           -- (switched out)
+frames({ alice, friend }, 1)
+check(#alice.entered == 1 and lastMsg(alice):find('keeps you out'), 'switched out by BeamMP: left so, told why')
+alice:say('/race stop')
 friend.M.ui('everyone')
-alice.others = nil
+alice.others, friend.others = nil, nil
 
 -- the UI app's buttons: start, ghost mode, delete (the race on it ends)
 alice.M.ui('start', 'ab-1')

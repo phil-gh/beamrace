@@ -104,7 +104,8 @@ time, real physics): you are teleported to the first place on the grid and it dr
 included, then lets go of the car (**End replay** or a teleport sooner); its start and finish lines are drawn as in a
 race. For the replay your car is swapped for the record's (BeamMP records only: older and single-player ones have no
 car recording, so it stays yours), and you get your own back after; it collides as any car. **For everyone** (the option): everyone is brought behind the driven car and watches from it once
-it is near; no race starts till it is over or someone ends it (`/race stop`).
+it is near; meanwhile all other cars (theirs, parked on the grid) are pass-through, so the replay cannot hit them.
+No race starts till it is over or someone ends it (`/race stop`).
 
 ## Files
 

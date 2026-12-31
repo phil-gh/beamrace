@@ -49,7 +49,8 @@ local lasts, finished = {}, nil   -- our last time per route { rev, t }; this st
 local tail = nil         -- after a record finish: { route, rev, t } till its ghost goes up with TAIL s more
 -- a record run replayed (no race on): { name, drive (our car drives it) or driver (whose car we watch from), all,
 -- s (its box ghost), car (the record's car: jbm, vcf), mine (our car meanwhile swapped for it: model, config),
--- phase = load | drive | watch, wait, t (s into it), rebased, own (our car, while watching) }
+-- phase = load | drive | watch, wait, t (s into it), rebased, own (our car, while watching), watching (the driver's
+-- car id we entered), ghosted (for everyone: the parked cars' ids made pass-through, see updateReplay), ghostT }
 local replay = nil
 local replayAll = false  -- the app's option: replays for everyone
 local clock = 0          -- s of sim time (the ghost car's packet clock)
@@ -213,6 +214,7 @@ local function endReplay(told)             -- (told: the server ended it, nothin
   replay = nil
   if r.drive and r.phase == 'drive' then carLua('ai.setMode("disabled")') end
   if r.mine then swapCar(r.mine.model, r.mine.config) end   -- (our own car back)
+  for id in pairs(r.ghosted or {}) do g('be'):queueObjectFastLua(id, 'obj:setGhostEnabled(false)') end
   if r.drive and r.all and not told then send('brcCmd', { c = 'replayend', a = '' }) end
   local own = r.own and g('getObjectByID') and g('getObjectByID')(r.own)
   if own then g('be'):enterVehicle(0, own) end   -- (back from watching the driver's car)
@@ -748,6 +750,20 @@ end
 
 local function updateReplay(a, p, dt)
   local r = replay
+  if r.all then                             -- (for everyone: all cars but the driven one pass-through, the parked
+    r.ghostT = (r.ghostT or 0) - dt         --  watchers' cars in its way; again now and then, a reset clears it)
+    local mv = g('MPVehicleGE')
+    if r.ghostT <= 0 and mv and mv.getVehicles then
+      r.ghostT, r.ghosted = 1, r.ghosted or {}
+      for sid, v in pairs(mv.getVehicles()) do
+        local id = v.gameVehicleID or -1
+        if sid ~= SID and v.ownerName ~= r.driver and id >= 0 then
+          g('be'):queueObjectFastLua(id, 'obj:setGhostEnabled(true)')
+          r.ghosted[id] = true
+        end
+      end
+    end
+  end
   if r.phase == 'drive' then r.t = r.t + dt end     -- (script AI drives on, a BeamNG.Earth rebase or not)
   if not (a and a.ready() and p) or (a.rebasing and a.rebasing()) then
     r.rebased = r.rebased or r.phase == 'drive'
@@ -773,10 +789,14 @@ local function updateReplay(a, p, dt)
   elseif r.phase == 'drive' then
     if r.rebased then r.rebased = false follow(a, r.t, false) end   -- (BeamNG.Earth moved the world: anew from now)
     if r.t > #r.s * GHOST_DT + 1 then endReplay() end
-  else                                      -- (in the driver's car, again when it is spawned anew: its car swapped)
+  elseif not r.out then                     -- (in the driver's car, again when it is spawned anew: its car swapped)
     local id, cur = watched(r.driver), g('be'):getPlayerVehicleID(0)
+    if id and id == r.watching and cur ~= id then   -- (BeamMP switched us out: 'skip other players' vehicles' set)
+      r.out = true
+      return msg('BeamRace: BeamMP\'s "skip other players\' vehicles" keeps you out of ' .. tostring(r.driver) .. '\'s car', 8)
+    end
     local o = id and id ~= cur and g('getObjectByID') and g('getObjectByID')(id)
-    if o then r.own = r.own or cur g('be'):enterVehicle(0, o) end
+    if o then r.own, r.watching = r.own or cur, id g('be'):enterVehicle(0, o) end
   end
 end
 
