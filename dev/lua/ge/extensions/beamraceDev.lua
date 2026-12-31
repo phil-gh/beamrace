@@ -108,8 +108,113 @@ function M.onExtensionLoaded()
   loadClient()
 end
 
+-- the end-to-end check, on demand: beamraceDev.e2e() from the game's Lua console or its MCP server, in BeamNG.Earth
+-- single player; beamraceDev.e2eResult then says running / PASS / FAIL. A real race on a real road (Tenerife, ~1 min):
+-- saved from GPS stops, started, lined up, GO, the checkpoint, the finish, the ghost and its 30 s past the finish.
+local E2E = 'e2e'
+local FROM = { 28.21301, -16.66124 }      -- (on the road, 60 m before the spawn point: the GPS drops a stop within 40 m)
+local STOPS = { { 28.213221, -16.661804 }, { 28.213429, -16.662368 }, { 28.214052, -16.664061 }, { 28.214744, -16.665943 } }
+local e2e, seen, trigger                  -- the run (a coroutine resumed each frame), the app's last state, guihooks'
+M.e2eResult = nil
+
+local function dist(la1, lo1, la2, lo2)
+  return math.sqrt(((la2 - la1) * 111320) ^ 2 + ((lo2 - lo1) * 111320 * math.cos(math.rad(la1))) ^ 2)
+end
+local function stored(file)
+  local src = readFile(DATA .. 'Resources/Server/BeamRace/' .. file)
+  return src and jsonDecode(src)
+end
+local function ghostLen()                 -- box samples (5 a second)
+  local g = stored('ghosts/' .. E2E .. '.json')
+  return g and type(g.d) == 'string' and select(2, g.d:gsub(';', '')) + 1 or 0
+end
+local function input(event, value)
+  local id = be:getPlayerVehicleID(0)
+  if id and id >= 0 then be:queueObjectLua(id, string.format('input.event(%q, %s, 2)', event, value)) end
+end
+local function wait(what, cond, seconds)  -- (a timeout fails the run, named by what it waited for)
+  msg('BeamRace e2e: ' .. what .. ' ...')
+  while not cond() do
+    seconds = seconds - coroutine.yield()
+    if seconds <= 0 then error('timed out waiting for: ' .. what, 0) end
+  end
+end
+local function state() return seen and seen.state end
+
+local function run()
+  local a, br, gps = rawget(_G, 'beamngEarth_api'), rawget(_G, 'beamrace'), package.loaded['beamngEarth/gps']
+  if not (a and a.ready() and br and gps and gps.setAutodrive) then error('BeamNG.Earth loaded, in single player', 0) end
+  br.ui('stop')
+  br.ui('delete', E2E)                    -- (a fresh route: the first run is its record, with a ghost)
+  a.teleport(FROM[1], FROM[2], 'BeamRace e2e')
+  wait('the road loaded', function()
+    local p, lp = a.pose(), package.loaded['beamngEarth/loadprogress']
+    return p and dist(p.lat, p.lon, FROM[1], FROM[2]) < 30 and not (a.rebasing and a.rebasing()) and not (lp and lp.active())
+  end, 90)
+  local pts = { { lat = FROM[1], lon = FROM[2] } }
+  for i, s in ipairs(STOPS) do pts[i + 1] = { lat = s[1], lon = s[2] } end
+  a.gpsSetRoute(pts)
+  wait('the GPS stops', function() local g = a.gps() return g and #(g.waypoints or {}) == #STOPS - 1 end, 10)
+  br.ui('save', E2E)
+  wait('the route saved', function()
+    local d = stored('data.json')
+    local r = d and d.routes and d.routes[E2E]
+    return r and r.v == 2 and #r.points == #STOPS
+  end, 10)
+  br.ui('start', E2E)
+  wait('lined up', function() return state() == 'loading' or state() == 'countdown' end, 10)
+  wait('the countdown', function() return state() == 'countdown' or state() == 'running' end, 60)
+  wait('GO', function() return state() == 'running' end, 10)
+  gps.setAutodrive(true)
+  -- ponytail: autodrive stops ~30 m before the destination (BeamNG.Earth's arrival), so the last bit on the throttle
+  wait('autodrive near the finish', function() local g = a.gps() return not g or (g.remaining or 0) < 90 end, 120)
+  gps.setAutodrive(false)
+  input('parkingbrake', 0) input('brake', 0) input('throttle', 0.6)
+  wait('the finish', function() return state() == 'done' end, 30)
+  local r = stored('data.json').routes[E2E]
+  local t = r.best and r.best.by == NAME and r.best.t
+  if not (t and #r.best.splits == #STOPS - 2) then error('no record with its checkpoint: ' .. jsonEncode(r.best), 0) end
+  local atFinish = ghostLen()
+  if math.abs(atFinish - t / 0.2) > 5 then error(string.format('ghost at the finish: %d samples for %.1f s', atFinish, t), 0) end
+  wait('the ghost again, 30 s past the finish', function() return ghostLen() >= (t + 30) / 0.2 - 5 end, 45)
+  local tail = ghostLen()
+  input('throttle', 0) input('brake', 1)
+  local left = 3
+  while left > 0 do left = left - coroutine.yield() end
+  input('brake', 0)
+  br.ui('stop')
+  br.ui('delete', E2E)
+  return string.format('PASS: %.2f s, ghost %d samples at the finish, %d with the tail', t, atFinish, tail)
+end
+
+function M.e2e()
+  if e2e then return 'already running' end
+  trigger, seen = guihooks.trigger, nil
+  guihooks.trigger = function(name, data, ...)
+    if name == 'BeamRaceState' then seen = data end
+    return trigger(name, data, ...)
+  end
+  e2e, M.e2eResult = coroutine.create(run), 'running'
+  return 'started: see beamraceDev.e2eResult'
+end
+
+local function e2eStep(dt)
+  local ok, res = coroutine.resume(e2e, dt)
+  if ok and coroutine.status(e2e) ~= 'dead' then return end
+  e2e, guihooks.trigger = nil, trigger
+  if not ok then                          -- (let go of the car; the route stays to look at)
+    local gps = package.loaded['beamngEarth/gps']
+    if gps and gps.setAutodrive then gps.setAutodrive(false) end
+    input('throttle', 0)
+    if rawget(_G, 'beamrace') then beamrace.ui('stop') end
+  end
+  M.e2eResult = ok and res or ('FAIL: ' .. tostring(res))
+  msg('BeamRace e2e: ' .. M.e2eResult)
+end
+
 function M.onUpdate(dtReal)
   if inMP() then return end
+  if e2e then e2eStep(dtReal) end
   if install() then loadClient() end
   local t = server and server.timer
   if t then

@@ -21,7 +21,8 @@ Rules
 - Comments say why, briefly. Keep it small: no new files or abstractions without need.
 - Live game: BeamNG.drive has a built-in MCP server (Options › Advanced › enable MCP; streamable HTTP at
   `http://127.0.0.1:29292/mcp`, only while the game runs) with `run_lua`, `get_logs`, `screenshot`. Use it to check a
-  change in the running game, best with the dev setup (README › Develop): no BeamMP server, reloads on save. Claude
-  Code: `claude mcp add --transport http beamng http://127.0.0.1:29292/mcp`.
+  change in the running game, best with the dev setup (README › Develop): no BeamMP server, reloads on save.
+  `beamraceDev.e2e()` there is the end-to-end check (on demand, not in `./test.sh`). Claude Code:
+  `claude mcp add --transport http beamng http://127.0.0.1:29292/mcp`.
 - The ghost car is a virtual BeamMP player (id 250) with `obj:setGhostEnabled(true)`; never turn off collisions
   between real players' cars.

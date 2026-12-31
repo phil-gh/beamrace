@@ -31,3 +31,5 @@ Short record of the work so far (Dec 2026).
     mount links inside a mod folder), `dev.ps1` moved to the same layout. The game's MCP server drives it.
 16. **Ghost past the finish:** a record run is recorded on for 30 s after the line and its ghost sent again; the
     ghost plays on after our own finish too.
+17. **End-to-end check:** `beamraceDev.e2e()` in dev mode races a real road in single player (autodrive, then the
+    throttle over the line) and checks the time, the checkpoint, the ghost and its tail.

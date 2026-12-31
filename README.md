@@ -44,6 +44,10 @@ auth key, no zip: `server/main.lua` runs inside the game, and saving it or the c
 is lost: Start again); saving the app's `app.js` reloads the UI. Routes and times: `settings/beamraceDev/` in the user
 folder (`settings/beamracedev/` on Linux). Not testable this way: several players, the ghost car (the box only), chat commands.
 
+End-to-end check, on demand: in BeamNG.Earth single player with the dev setup, run `beamraceDev.e2e()` in the game's Lua
+console (or through its MCP server, Options › Advanced); `beamraceDev.e2eResult` then says `PASS` or `FAIL: step`. It
+races a real road on Tenerife (~1 min): saved from GPS stops, start, GO, checkpoint, finish, the ghost and its tail.
+
 Joining a BeamMP server switches all your own mods off: switch `beamrace` and `beamrace_dev` on again in the mod
 manager afterwards.
 
