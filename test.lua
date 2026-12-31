@@ -476,6 +476,7 @@ launch({ alice, friend })
 alice.labels = {}
 frames({ alice }, 0.1)
 check(alice.labels['CP 1'] and alice.labels['CP 2'] and not alice.labels['CP 3'], 'the next 2 checkpoints drawn')
+check(alice.labels['START / FINISH'] and not alice.labels['FINISH'], 'a loop: one start / finish gate')
 alice:drive({ { alice.lat, alice.lon }, RING[2], RING[3] }, 20)
 alice.labels = {}
 frames({ alice }, 0.1)

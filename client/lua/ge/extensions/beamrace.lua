@@ -96,9 +96,9 @@ local function gate(at, from)
   if m < 1 then return { at[1], at[2], 0, 1 } end
   return { at[1], at[2], -ex / m, -ey / m }
 end
-local function finishGate(pts, gps)       -- (a circuit without GPS, see setGps: its finish line is its start line)
+local function finishGate(pts, gps, gStart)  -- (a circuit without GPS, see setGps: its finish line is its start line)
   local f, st = pts[#pts], pts[2]
-  return gps == false and dist(f[1], f[2], st[1], st[2]) < 1 and gate(st, pts[1]) or gate(f, pts[#pts - 1])
+  return gps == false and dist(f[1], f[2], st[1], st[2]) < 1 and gStart or gate(f, pts[#pts - 1])
 end
 local function crossed(gt, p0, p)
   local x0, y0 = enu(gt[1], gt[2], p0.lat, p0.lon)
@@ -562,7 +562,8 @@ local function onLoad(data)
   selected, finished = d.name, nil
   local pts = d.points
   -- (the finish line across the way from the last stop before it, till the GPS's planned road says better: tuneFinish)
-  d.gStart, d.gFin, tuneT = gate(pts[2], pts[1]), finishGate(pts, d.gps), 0
+  d.gStart, tuneT = gate(pts[2], pts[1]), 0
+  d.gFin = finishGate(pts, d.gps, d.gStart)
   d.gCp = {}                                         -- (across the way from the point before)
   for i = 3, #pts - 1 do d.gCp[i] = gate(pts[i], pts[i - 1]) end
   if type(d.ghost) == 'table' then ghostIn = { meta = d.ghost, parts = {}, got = 0 } end
@@ -592,7 +593,8 @@ local function onReplay(data)
   if held() or state == 'running' then return end
   endReplay(true)
   replay = { name = d.name, drive = d.drive, driver = d.driver, all = d.all, phase = 'load', wait = 0, t = 0,
-    gStart = gate(d.points[2], d.points[1]), gFin = finishGate(d.points, d.gps) }
+    gStart = gate(d.points[2], d.points[1]) }
+  replay.gFin = finishGate(d.points, d.gps, replay.gStart)
   ghostIn = { meta = d.ghost, parts = {}, got = 0, replay = true }
   local a = api()
   local lat, lon = gridSpot(d.points, d.slot)
@@ -729,6 +731,11 @@ local function drawGate(a, gt, label, p, kind)
     ColorF(1, 1, 1, 1), true, false, ColorI(0, 0, 0, 160))
 end
 
+local function drawGates(a, gs, gf, p)     -- (a loop's one line: one gate)
+  drawGate(a, gs, gs == gf and 'start / finish' or 'start', p, 'start')
+  if gf ~= gs then drawGate(a, gf, 'finish', p) end
+end
+
 -- the finish line across the road the GPS planned into it (gpsSetRoute plans the whole route at once), once it has
 local function tuneFinish(a)
   local r = a.gpsRoute and a.gpsRoute()
@@ -778,8 +785,7 @@ local function updateReplay(a, p, dt)
     r.rebased = r.rebased or r.phase == 'drive'
     return
   end
-  drawGate(a, r.gStart, 'start', p)        -- (its start and finish lines, as in a race)
-  drawGate(a, r.gFin, 'finish', p)
+  drawGates(a, r.gStart, r.gFin, p)         -- (its start and finish lines, as in a race)
   if r.phase == 'load' then                 -- (there, its roads loaded, the run received)
     r.wait = roadsLoaded() and (r.s or not r.drive) and r.wait + dt or 0
     if r.wait < SETTLE then return end
@@ -875,8 +881,7 @@ function M.onUpdate(dtReal, dtSim)
   end
 
   if a.rebasing and a.rebasing() then return end
-  drawGate(a, route.gStart, 'start', p)
-  drawGate(a, route.gFin, 'finish', p)
+  drawGates(a, route.gStart, route.gFin, p)
   if state ~= 'done' then                           -- (the next checkpoints: from the first till GO)
     local nx = state == 'running' and nextCp or 3
     for i = nx, math.min(nx + CP_AHEAD - 1, #route.points - 1) do drawGate(a, route.gCp[i], 'CP ' .. (i - 2), p, 'cp') end
