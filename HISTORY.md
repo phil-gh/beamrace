@@ -48,3 +48,6 @@ Short record of the work so far (Dec 2026).
 21. **Grand Canyon start:** the route started in Grand Canyon Village, where the road turns round 130 m after the
     start line: it starts past that now, heading east. Shipped routes take a `rev`: a higher one replaces a server's
     copy (and its times), so such a fix reaches existing servers.
+22. **Dev links and BeamMP:** with the dev setup linked in, a race started on a real BeamMP server never loaded for
+    that player (announced, then nothing): the client registers its event handlers once, in single player, and the
+    dev extension kept them to itself. BeamMP now gets them too.

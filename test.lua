@@ -713,6 +713,7 @@ end
 local chunk = assert(loadfile(SRC .. '/dev/lua/ge/extensions/beamraceDev.lua'))
 setfenv(chunk, e)
 local dev = chunk()
+for k in pairs(d.handlers) do d.handlers[k] = nil end    -- (in the game the dev extension is there before the client)
 dev.onExtensionLoaded()
 local function devFrames(seconds)
   for _ = 1, math.floor(seconds * 30) do
@@ -727,6 +728,7 @@ d.M.ui('save', 'dev-1')
 d.M.ui('start', 'dev-1')
 devFrames(7)
 check(uiState(d).state == 'running', 'dev: saved and started without a BeamMP server: ' .. tostring(uiState(d).state))
+check(type(d.handlers.brcLoad) == 'function', 'dev: the client\'s handlers reach BeamMP too (a session joined later: a race there loads)')
 local was = reloads
 mtime = 2
 devFrames(1)
