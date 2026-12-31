@@ -138,8 +138,8 @@ local function lineUp(name, r, by)
   end
 end
 
--- a record run replayed: driven by script AI in the asking player's car; for everyone, the others brought there to
--- watch from that car
+-- a record run replayed: script AI drives it in the asking player's car (swapped for the record's); for everyone, the
+-- others are brought there to watch from that car
 local function replayRun(pid, name, r, all)
   if active then return say(pid, 'a race is on: replays are for when there is none') end
   if replay then return say(pid, 'a replay for everyone is on (/race stop ends it)') end
@@ -190,7 +190,7 @@ local HELP = {
   '  the destination the finish (save before driving there: a stop reached is gone)',
   '/race NAME - everyone is lined up behind the start line, held till 3-2-1-GO (again: a new start)',
   '/race stop - end the race (or a replay);  /race ghost - ghost car / box / off;  /race delete NAME',
-  '/race replay NAME - the record run, driven in your car;  /race replayall NAME - the same, everyone watching',
+  '/race replay NAME - the record run, driven again by script AI;  /race replayall NAME - the same, everyone watching',
   'or use the BeamRace UI app (UI apps: add "BeamRace")',
 }
 

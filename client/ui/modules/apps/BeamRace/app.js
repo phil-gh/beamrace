@@ -78,7 +78,7 @@ angular.module('beamng.apps')
                 '<small ng-if="!r.old">{{ r.dist ? (r.dist / 1000).toFixed(1) + \' km · \' : \'\' }}{{ r.best ? fmt(r.best.t) + \' \' + r.best.by : \'no time yet\' }}</small>' +
                 '<small ng-if="r.old">old: save it again</small>' +
               '</button>' +
-              '<button class="br-del" ng-click="ui(\'replay\', r.name)" ng-disabled="r.old || !r.best || s.race || s.replay || held()" title="replay the record run: driven in your car (everyone watching, with the option below)">▶</button>' +
+              '<button class="br-del" ng-click="ui(\'replay\', r.name)" ng-disabled="r.old || !r.best || s.race || s.replay || held()" title="replay the record run: script AI drives it in the record\'s car (everyone watching, with the option below)">▶</button>' +
               '<button class="br-del" ng-class="{\'br-red\': sure === r.name}" ng-click="del(r.name)">{{ sure === r.name ? \'Delete?\' : \'✕\' }}</button>' +
             '</div>' +
           '</div>' +
