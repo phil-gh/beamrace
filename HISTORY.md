@@ -34,3 +34,5 @@ Short record of the work so far (Dec 2026).
 17. **End-to-end check:** `beamraceDev.e2e()` in dev mode races a real road in single player, a human run replayed by
     script AI in its car (fixture `dev/beamraceDev/e2e.json`), and checks the time, the checkpoint, the ghost and its
     run past the finish up to Stop.
+18. **Replay:** a route's record run driven again by script AI, in the record's car, from the UI (▶) or `/race replay`;
+    optionally for everyone, who are brought there and watch from the driven car.

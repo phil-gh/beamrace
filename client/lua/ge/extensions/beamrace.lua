@@ -47,6 +47,12 @@ local server = {}        -- the server's last brcState: { routes, race }
 local selected = nil     -- the route the app's Start button means: ours, till someone's start moves everyone to theirs
 local lasts, finished = {}, nil   -- our last time per route { rev, t }; this start's finish time
 local tail = nil         -- after a record finish: { route, rev, t } till its ghost goes up with TAIL s more
+-- a record run replayed (no race on): { name, drive (our car drives it) or driver (whose car we watch from), all,
+-- s (its box ghost), car (the record's car: jbm, vcf), mine (our car meanwhile swapped for it: model, config),
+-- phase = load | drive | watch, wait, t (s into it), rebased, own (our car, while watching), watching (the driver's
+-- car id we entered), ghosted (for everyone: the parked cars' ids made pass-through, see updateReplay), ghostT }
+local replay = nil
+local replayAll = false  -- the app's option: replays for everyone
 local clock = 0          -- s of sim time (the ghost car's packet clock)
 local banner = nil       -- the big text mid screen: { text, left (s), scale, diff (s to the ghost), by }
 -- real-car recording: BeamMP's latest position packet of our car, our inputs, the run's samples
@@ -135,7 +141,7 @@ local function pushUi()
   end
   gh.trigger('BeamRaceState', { routes = server.routes or {}, race = server.race, mode = ghostMode,
     me = cfg and cfg.getNickname and cfg.getNickname() or '', state = state, route = route and route.name,
-    selected = selected, last = last, finished = finished })
+    selected = selected, last = last, finished = finished, replay = replay and replay.name, everyone = replayAll })
 end
 local function pushClock()
   local gh = g('guihooks')
@@ -155,6 +161,12 @@ function M.ui(cmd, arg)
   elseif cmd == 'ghost' then
     ghostMode = MODES[ghostMode]
     pushUi()
+  elseif cmd == 'everyone' then             -- (the option: a replay for everyone)
+    replayAll = not replayAll
+    pushUi()
+  elseif cmd == 'replay' then
+    if state ~= 'idle' and state ~= 'done' or replay then return msg('BeamRace: a replay when no race or replay is on') end
+    send('brcCmd', { c = replayAll and 'replayall' or 'replay', a = tostring(arg or '') })
   elseif cmd == 'teleport' then             -- to the route's spawn point, then facing its start line (onUpdate)
     if state == 'loading' or state == 'countdown' then return end      -- (held on the grid)
     local r, a = nil, api()
@@ -184,6 +196,29 @@ end
 
 local function endTail()                   -- (early too: a teleport, a new start, the race ended)
   if tail then sendGhost(tail) tail = nil end
+end
+
+local function carLua(cmd)                 -- a Lua command to our car
+  local veh = g('getPlayerVehicle') and g('getPlayerVehicle')(0)
+  if veh then veh:queueLuaCommand(cmd) end
+end
+
+local function swapCar(model, config)     -- our car replaced, where it is
+  local cv = g('core_vehicles')
+  if cv then pcall(cv.replaceVehicle, model, { config = config }) end
+end
+
+local function endReplay(told)             -- (told: the server ended it, nothing to tell it)
+  local r = replay
+  if not r then return end
+  replay = nil
+  if r.drive and r.phase == 'drive' then carLua('ai.setMode("disabled")') end
+  if r.mine then swapCar(r.mine.model, r.mine.config) end   -- (our own car back)
+  for id in pairs(r.ghosted or {}) do g('be'):queueObjectFastLua(id, 'obj:setGhostEnabled(false)') end
+  if r.drive and r.all and not told then send('brcCmd', { c = 'replayend', a = '' }) end
+  local own = r.own and g('getObjectByID') and g('getObjectByID')(r.own)
+  if own then g('be'):enterVehicle(0, own) end   -- (back from watching the driver's car)
+  pushUi()
 end
 
 local function setGps()
@@ -399,15 +434,15 @@ end
 local function held() return state == 'loading' or state == 'countdown' end
 
 -- our place: in a straight line from the start line towards the spawn point (hacky: a bend there puts cars off road)
-local function gridSpot()
-  local sp, st = route.points[1], route.points[2]
-  local k = (GRID_FIRST + ((route.slot or 1) - 1) * GRID_GAP) / math.max(1, dist(sp[1], sp[2], st[1], st[2]))
+local function gridSpot(pts, slot)
+  local sp, st = pts[1], pts[2]
+  local k = (GRID_FIRST + ((slot or 1) - 1) * GRID_GAP) / math.max(1, dist(sp[1], sp[2], st[1], st[2]))
   return st[1] + (sp[1] - st[1]) * k, st[2] + (sp[2] - st[2]) * k
 end
 
 local function place(a)                     -- (safeTeleport also resets and repairs)
   local sp, veh, q = g('spawn'), g('getPlayerVehicle') and g('getPlayerVehicle')(0), g('quatFromDir')
-  local lat, lon = gridSpot()
+  local lat, lon = gridSpot(route.points, route.slot)
   local pose = a.pose()
   local x, y, z = a.toGame(lat, lon, pose and pose.alt or 0)
   local x1, y1 = a.toGame(route.points[1][1], route.points[1][2], 0)
@@ -513,6 +548,7 @@ local function onLoad(data)
   local d = jsonDecode(data)
   if type(d) ~= 'table' or type(d.points) ~= 'table' or #d.points < 3 then return end
   endTail()
+  endReplay(true)
   carDespawn()
   route, state, ghost, ghostIn, face, faceT = d, 'loading', nil, nil, nil, nil
   grid = { wait = 0, settled = 0, hold = 0 }
@@ -524,7 +560,7 @@ local function onLoad(data)
   setGps()
   local a = api()
   if a then
-    local p, lat, lon = a.ready() and a.pose(), gridSpot()
+    local p, lat, lon = a.ready() and a.pose(), gridSpot(d.points, d.slot)
     if not p or dist(p.lat, p.lon, lat, lon) > FAR then
       local ok, why = a.teleport(lat, lon, 'BeamRace ' .. d.name)
       grid.needTp = ok and true
@@ -540,24 +576,50 @@ local function onGo(data)
   if type(d) == 'table' and route and d.id == route.id and state == 'loading' then grid.go = true end
 end
 
+-- a record run to replay: there first (our grid place), then driven (ours) or watched (the driver's car), updateReplay
+local function onReplay(data)
+  local d = jsonDecode(data)
+  if type(d) ~= 'table' or type(d.points) ~= 'table' or #d.points < 2 or type(d.ghost) ~= 'table' then return end
+  if held() or state == 'running' then return end
+  endReplay(true)
+  replay = { name = d.name, drive = d.drive, driver = d.driver, all = d.all, phase = 'load', wait = 0, t = 0,
+    gStart = gate(d.points[2], d.points[1]), gFin = gate(d.points[#d.points], d.points[#d.points - 1]) }
+  ghostIn = { meta = d.ghost, parts = {}, got = 0, replay = true }
+  local a = api()
+  local lat, lon = gridSpot(d.points, d.slot)
+  local ok, why = a and a.teleport(lat, lon, 'BeamRace replay ' .. tostring(d.name))
+  if a and not ok then msg('BeamRace: teleport: ' .. tostring(why)) end
+  msg('BeamRace: replay of ' .. tostring(d.name) .. ' (' .. tostring(d.ghost.by) .. ')' .. (d.drive and '' or ', watching'))
+  pushUi()
+end
+
 local function onGhost(data)
   local d = jsonDecode(data)
   if not (ghostIn and type(d) == 'table' and type(d.d) == 'string') or ghostIn.parts[d.i] then return end
   ghostIn.parts[d.i], ghostIn.got = d.d, ghostIn.got + 1
   if ghostIn.got < ghostIn.meta.n then return end
   local all = jsonDecode(table.concat(ghostIn.parts))
-  local meta = ghostIn.meta
+  local meta, forReplay = ghostIn.meta, ghostIn.replay
   ghostIn = nil
   if type(all) ~= 'table' or type(all.d) ~= 'string' then return end
   local s = {}
   for a, b, c, e in all.d:gmatch('([^,;]+),([^,;]+),([^,;]+),([^,;]+)') do
     s[#s + 1] = { tonumber(a), tonumber(b), tonumber(c), tonumber(e) }
   end
-  if #s > 1 then ghost = { by = meta.by, t = meta.t, splits = meta.splits, s = s, car = parseCar(all.car) } end
+  if #s < 2 then return end
+  if forReplay then
+    if replay then
+      local c = parseCar(all.car)
+      replay.s, replay.car = s, c and c.v
+    end
+  else
+    ghost = { by = meta.by, t = meta.t, splits = meta.splits, s = s, car = parseCar(all.car) }
+  end
 end
 
 local function onStop()
   endTail()
+  endReplay(true)
   carDespawn()
   if held() then freeze(false) end
   route, state, ghost, ghostIn, banner = nil, 'idle', nil, nil, nil
@@ -595,6 +657,7 @@ local function register()
   add('brcStop', onStop, 'beamrace')
   add('brcGhostToggle', onGhostToggle, 'beamrace')
   add('brcState', onState, 'beamrace')
+  add('brcReplay', onReplay, 'beamrace')
   send('brcCmd', { c = 'hello' })
 end
 
@@ -669,6 +732,74 @@ local function tuneFinish(a)
 end
 
 -- after a teleport to a spawn point: the car turned to face the start line
+local function follow(a, from, reset)      -- our car along the replayed run from `from` s on (script AI, real physics)
+  local path = {}
+  for i, s in ipairs(replay.s) do
+    local x, y, z = a.toGame(s[1], s[2], s[3])
+    path[i] = { x = x, y = y, z = z, t = (i - 1) * GHOST_DT }
+  end
+  carLua(string.format('ai.startFollowing(%s, %s, 1, %q)', g('serialize')(path), from, reset and 'alwaysReset' or 'never'))
+end
+
+local function watched(name)               -- the driver's car, once it is near (BeamNG.Earth keeps far cars away)
+  local mv = g('MPVehicleGE')
+  for _, v in pairs(mv and mv.getVehicles and mv.getVehicles() or {}) do
+    if v.ownerName == name and not v.isLocal and (v.gameVehicleID or -1) >= 0 then return v.gameVehicleID end
+  end
+end
+
+local function updateReplay(a, p, dt)
+  local r = replay
+  if r.all then                             -- (for everyone: all cars but the driven one pass-through, the parked
+    r.ghostT = (r.ghostT or 0) - dt         --  watchers' cars in its way; again now and then, a reset clears it)
+    local mv = g('MPVehicleGE')
+    if r.ghostT <= 0 and mv and mv.getVehicles then
+      r.ghostT, r.ghosted = 1, r.ghosted or {}
+      for sid, v in pairs(mv.getVehicles()) do
+        local id = v.gameVehicleID or -1
+        if sid ~= SID and v.ownerName ~= r.driver and id >= 0 then
+          g('be'):queueObjectFastLua(id, 'obj:setGhostEnabled(true)')
+          r.ghosted[id] = true
+        end
+      end
+    end
+  end
+  if r.phase == 'drive' then r.t = r.t + dt end     -- (script AI drives on, a BeamNG.Earth rebase or not)
+  if not (a and a.ready() and p) or (a.rebasing and a.rebasing()) then
+    r.rebased = r.rebased or r.phase == 'drive'
+    return
+  end
+  drawGate(a, r.gStart, 'start', p)        -- (its start and finish lines, as in a race)
+  drawGate(a, r.gFin, 'finish', p)
+  if r.phase == 'load' then                 -- (there, its roads loaded, the run received)
+    r.wait = roadsLoaded() and (r.s or not r.drive) and r.wait + dt or 0
+    if r.wait < SETTLE then return end
+    if r.drive and r.car and not r.mine then   -- (the record's car for ours, ours kept to come back to)
+      local veh, ext = g('getPlayerVehicle')(0), g('extensions')
+      local ok, cfg = pcall(function() return g('serialize')(ext.core_vehicle_manager.getVehicleData(veh:getID()).config) end)
+      if veh and ok then
+        r.mine = { model = veh:getJBeamFilename(), config = cfg }
+        swapCar(r.car.jbm, g('serialize')(r.car.vcf))
+        r.wait = 0                              -- (and it settled)
+        return
+      end
+    end
+    r.phase = r.drive and 'drive' or 'watch'
+    if r.drive then follow(a, 0, true) end  -- (alwaysReset: script AI sets the car on the run's start)
+  elseif r.phase == 'drive' then
+    if r.rebased then r.rebased = false follow(a, r.t, false) end   -- (BeamNG.Earth moved the world: anew from now)
+    if r.t > #r.s * GHOST_DT + 1 then endReplay() end
+  elseif not r.out then                     -- (in the driver's car, again when it is spawned anew: its car swapped)
+    local id, cur = watched(r.driver), g('be'):getPlayerVehicleID(0)
+    if id and id == r.watching and cur ~= id then   -- (BeamMP switched us out: 'skip other players' vehicles' set)
+      r.out = true
+      return msg('BeamRace: BeamMP\'s "skip other players\' vehicles" keeps you out of ' .. tostring(r.driver) .. '\'s car', 8)
+    end
+    local o = id and id ~= cur and g('getObjectByID') and g('getObjectByID')(id)
+    if o then r.own, r.watching = r.own or cur, id g('be'):enterVehicle(0, o) end
+  end
+end
+
 local function faceStart(a, p)
   local f = face
   face = nil
@@ -693,6 +824,7 @@ function M.onUpdate(dtReal, dtSim)
     if faceT <= 0 and p then faceT = nil faceStart(a, p) end
   end
   if held() then updateStart(a, dtReal) end
+  if replay then updateReplay(a, p, dtSim) end
   if state == 'idle' or not p or p.camera then return end
   local p0 = prevP or p
   prevP = p
@@ -743,6 +875,7 @@ end
 
 function M.onBeamNGEarthTeleported()
   endTail()
+  if replay and replay.phase ~= 'load' then endReplay() end   -- (a teleport of our own ends it)
   prevP = nil                                       -- (no line crossed between where we were and where we are)
   if face then faceT = 1 end                        -- (a second for BeamNG.Earth to set the car down)
   if grid.needTp then grid.needTp, grid.wait = false, -0.8 end
@@ -757,6 +890,7 @@ function M.onBeamNGEarthTeleported()
 end
 
 function M.onExtensionUnloaded()
+  endReplay(true)
   carDespawn()
   if held() then freeze(false) end
 end

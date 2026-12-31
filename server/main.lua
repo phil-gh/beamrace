@@ -19,6 +19,7 @@ local pending = {}               -- pid -> the ghost being received { id, n, par
 local active = nil               -- the race on now: { id, name, rev, by, waiting = { [pid] }, deadline, runs = {
 local starts = 0                 --   [player] = { cp, t, run, best } } }
 local up = {}                    -- pids whose client mod has talked to us: a start waits only for those
+local replay = nil               -- a record run replayed for everyone now: { by = pid, name } (no race meanwhile)
 
 local function encode(t) return Util.JsonEncode(t) end
 local function decode(s)
@@ -102,6 +103,20 @@ local function stateMsg()
 end
 local function broadcast(pid) MP.TriggerClientEvent(pid or -1, 'brcState', stateMsg()) end
 
+-- the record run's ghost as sent: its data, the number of chunks and their meta, or nil
+local function ghostData(name, r)
+  local g = r.best and decode(readFile(ghostPath(name)))
+  local data = g and type(g.d) == 'string' and #g.d > 0 and encode({ d = g.d, car = g.car })
+  if not data then return nil, 0 end
+  local n = math.ceil(#data / CHUNK)
+  return data, n, { by = g.by, t = g.t, splits = g.splits, n = n }
+end
+local function sendGhost(pid, data, n)
+  for i = 1, n do
+    MP.TriggerClientEvent(pid, 'brcGhost', encode({ i = i, n = n, d = data:sub((i - 1) * CHUNK + 1, i * CHUNK) }))
+  end
+end
+
 -- everyone to the start: in a random order behind the start line; each gets the route and the best run's ghost
 local function lineUp(name, r, by)
   starts = starts + 1
@@ -112,23 +127,41 @@ local function lineUp(name, r, by)
     local j = math.random(i)
     order[i], order[j] = order[j], order[i]
   end
-  local g = r.best and decode(readFile(ghostPath(name)))
-  local data = g and type(g.d) == 'string' and #g.d > 0 and encode({ d = g.d, car = g.car })
-  local load = { id = starts, name = name, rev = r.rev, points = r.points, best = r.best and r.best.t }
-  local n = 0
-  if data then
-    n = math.ceil(#data / CHUNK)
-    load.ghost = { by = g.by, t = g.t, splits = g.splits, n = n }
-  end
+  local data, n, meta = ghostData(name, r)
+  local load = { id = starts, name = name, rev = r.rev, points = r.points, best = r.best and r.best.t, ghost = meta }
   for slot, pid in ipairs(order) do
     -- (not one still loading the mods, or without them: it would hold everyone for LOAD_MAX)
     active.waiting[pid] = up[pid]
     load.slot = slot
     MP.TriggerClientEvent(pid, 'brcLoad', encode(load))
-    for i = 1, n do
-      MP.TriggerClientEvent(pid, 'brcGhost', encode({ i = i, n = n, d = data:sub((i - 1) * CHUNK + 1, i * CHUNK) }))
-    end
+    sendGhost(pid, data, n)
   end
+end
+
+-- a record run replayed: script AI drives it in the asking player's car (swapped for the record's); for everyone, the
+-- others are brought there to watch from that car
+local function replayRun(pid, name, r, all)
+  if active then return say(pid, 'a race is on: replays are for when there is none') end
+  if replay then return say(pid, 'a replay for everyone is on (/race stop ends it)') end
+  local data, n, meta = ghostData(name, r)
+  if not data then return say(pid, name .. ' has no record run to replay') end
+  local me = MP.GetPlayerName(pid)
+  local msg, slot = { name = name, points = r.points, ghost = meta, driver = me, all = all }, 1
+  for p in pairs(all and MP.GetPlayers() or { [pid] = me }) do
+    msg.drive = p == pid
+    if not msg.drive then slot = slot + 1 end
+    msg.slot = msg.drive and 1 or slot           -- (behind the driven car, as on the grid)
+    MP.TriggerClientEvent(p, 'brcReplay', encode(msg))
+    sendGhost(p, data, n)
+  end
+  if all then
+    replay = { by = pid, name = name }
+    say(-1, me .. ' replays the record run on ' .. name .. ' for everyone (/race stop ends it)')
+  end
+end
+local function endReplay()
+  replay = nil
+  MP.TriggerClientEvent(-1, 'brcStop', '')
 end
 
 -- the countdown, once all have loaded or LOAD_MAX is over
@@ -156,7 +189,8 @@ local HELP = {
   '/race save NAME - plan it on the map first: stop 1 the spawn point, stop 2 the start line, more stops checkpoints,',
   '  the destination the finish (save before driving there: a stop reached is gone)',
   '/race NAME - everyone is lined up behind the start line, held till 3-2-1-GO (again: a new start)',
-  '/race stop - end the race;  /race ghost - ghost car / box / off;  /race delete NAME',
+  '/race stop - end the race (or a replay);  /race ghost - ghost car / box / off;  /race delete NAME',
+  '/race replay NAME - the record run, driven again by script AI;  /race replayall NAME - the same, everyone watching',
   'or use the BeamRace UI app (UI apps: add "BeamRace")',
 }
 
@@ -177,8 +211,13 @@ local function command(pid, cmd, arg)
   elseif cmd == 'save' then
     if not validName(name) then return say(pid, 'a name of letters, digits, - and _ (24 at most), e.g. /race save ring-1') end
     MP.TriggerClientEvent(pid, 'brcSave', name)
+  elseif cmd == 'replayend' then                     -- (the driver's client: the replayed run is over)
+    if replay and replay.by == pid then endReplay() end
   elseif cmd == 'stop' or cmd == 'cancel' then
-    if active then
+    if replay then
+      say(-1, MP.GetPlayerName(pid) .. ' ended the replay')
+      endReplay()
+    elseif active then
       endRace(MP.GetPlayerName(pid) .. ' ended the race on ' .. active.name)
       broadcast()
     else
@@ -186,7 +225,8 @@ local function command(pid, cmd, arg)
     end
   elseif cmd == 'ghost' then
     MP.TriggerClientEvent(pid, 'brcGhostToggle', '')
-  elseif cmd == 'go' or cmd == 'start' or cmd == 'all' or cmd == 'top' or cmd == 'delete' then
+  elseif cmd == 'go' or cmd == 'start' or cmd == 'all' or cmd == 'top' or cmd == 'delete' or cmd == 'replay'
+      or cmd == 'replayall' then
     local r = db.routes[name]
     if not r then return say(pid, 'no route "' .. arg .. '" (/race list)') end
     if cmd == 'top' then
@@ -204,6 +244,10 @@ local function command(pid, cmd, arg)
       broadcast()
     elseif r.v ~= 2 then
       say(pid, name .. ' was saved before spawn points: save it again')
+    elseif cmd == 'replay' or cmd == 'replayall' then
+      replayRun(pid, name, r, cmd == 'replayall')
+    elseif replay then
+      say(pid, 'a replay for everyone is on: /race stop ends it')
     else                                             -- (a race on or not: a new start, whoever asks ...)
       local me = MP.GetPlayerName(pid)
       for who, e in pairs(active and active.runs or {}) do   -- (... unless it would throw away another's run)
@@ -339,6 +383,7 @@ function BR_onLeave(pid)
   if e then e.run = false end                        -- (gone: no longer a run in the way of a start)
   pending[pid], up[pid] = nil, nil
   if active and active.waiting then active.waiting[pid] = nil checkGo() end
+  if replay and replay.by == pid then endReplay() end
 end
 function BR_onJoin(pid)
   local n = 0
