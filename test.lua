@@ -72,7 +72,7 @@ f = io.open('Resources/Server/BeamRace/presets.json', 'w')
 local LONG = {}                                     -- (14 points: past the GPS's 11)
 for i = 1, 14 do LONG[i] = { 50.80 + i * 0.001, 7.20 } end
 f:write(enc({ routes = { ['ring-x'] = { points = RING, dist = 1500, gps = false }, ['Bad Name!'] = { points = RING },
-  ['long-x'] = { points = LONG, gps = false }, ['long-gps'] = { points = LONG } } }))
+  ['long-x'] = { points = LONG, gps = false, kind = 'scenic' }, ['long-gps'] = { points = LONG } } }))
 f:close()
 dofile(SRC .. '/server/main.lua')
 
@@ -470,6 +470,10 @@ alice.others, friend.others = nil, nil
 check(routes()['ring-x'] and routes()['ring-x'].by == 'BeamRace' and routes()['ring-x'].gps == false
   and not routes()['Bad Name!'], 'a preset added (a bad one not)')
 check(routes()['long-x'] and not routes()['long-gps'], 'more than 11 points only without GPS')
+local kinds = {}                                    -- (as the UI app gets them: its tabs)
+for _, r in ipairs(uiState(alice).routes) do kinds[r.name] = r.kind or 'user' end
+check(kinds['ring-x'] == 'road' and kinds['long-x'] == 'scenic' and kinds.old1 == 'user',
+  'a preset\'s kind (its tab): road by default, scenic if it says so; a player\'s route none')
 alice.M.ui('start', 'ring-x')
 check(alice.gpsSet == nil and alice.gpsState == nil, 'no GPS route for it')
 launch({ alice, friend })

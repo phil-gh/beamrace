@@ -85,7 +85,7 @@ local function stateMsg()
     local v2 = r.v == 2
     routes[#routes + 1] = { name = name, rev = r.rev, by = r.by, cps = #r.points - 3, dist = r.dist, old = not v2,
       spawn = v2 and r.points[1] or nil, start = v2 and r.points[2] or nil,
-      best = r.best and { by = r.best.by, t = r.best.t } }
+      best = r.best and { by = r.best.by, t = r.best.t }, kind = r.kind }
   end
   table.sort(routes, function(a, b) return a.name < b.name end)
   local race
@@ -424,7 +424,8 @@ do
   for name, r in pairs(p and type(p.routes) == 'table' and p.routes or {}) do
     if not (db.presets[name] or db.routes[name]) and validName(name) and type(r.points) == 'table'
         and #r.points >= 3 and #r.points <= (r.gps == false and MAX_GATES or MAX_POINTS) then
-      db.routes[name] = { v = 2, by = 'BeamRace', rev = 1, points = r.points, dist = r.dist, gps = r.gps, times = {} }
+      db.routes[name] = { v = 2, by = 'BeamRace', rev = 1, points = r.points, dist = r.dist, gps = r.gps, times = {},
+        kind = r.kind == 'scenic' and 'scenic' or 'road' }    -- (the routes menu's tab; the players' own: none)
       db.presets[name], added = true, true
     end
   end
