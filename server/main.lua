@@ -6,7 +6,7 @@ local DATA = DIR .. '/data.json'
 local CHUNK = 16000              -- bytes of ghost data per message (the client's too)
 local GHOST_MAX_BYTES = 3000000  -- box track + real-car recording (~1.2 KB a second): ~35 min
 local MAX_POINTS = 11            -- BeamNG.Earth's GPS takes 11 stops at most
-local MAX_GATES = 64             -- a shipped course without GPS (gates only): its checkpoints all drawn by us
+local MAX_GATES = 64             -- a shipped route (the client gives the GPS its next stops, a window at a time)
 local R = 25                     -- m: the client's checkpoint radius
 local SPAWN_MAX = 200            -- m: the spawn point at most this far from the start line
 local LOAD_MAX = 30              -- s: the countdown starts then, ready or not
@@ -427,7 +427,7 @@ do
   local p, added = decode(readFile(DIR .. '/presets.json')), false
   for name, r in pairs(p and type(p.routes) == 'table' and p.routes or {}) do
     if not db.routes[name] and validName(name) and type(r.points) == 'table'
-        and #r.points >= 3 and #r.points <= (r.gps == false and MAX_GATES or MAX_POINTS) then
+        and #r.points >= 3 and #r.points <= MAX_GATES then
       db.routes[name] = { v = 2, by = 'BeamRace', rev = 1, points = r.points, dist = r.dist, gps = r.gps, times = {},
         kind = r.kind == 'scenic' and 'scenic' or 'road' }    -- (the routes menu's tab; the players' own: none)
       added = true

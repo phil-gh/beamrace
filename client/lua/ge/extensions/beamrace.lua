@@ -20,6 +20,7 @@ local GATE_H = 4         -- m: the drawn gate's height
 local GATE_COLOR = { start = { 0.2, 1, 0.3, 0.2 }, finish = { 1, 0.25, 0.2, 0.2 },   -- (80 % transparent)
   cp = { 1, 0.85, 0.1, 0.12 } }
 local CP_AHEAD = 2       -- the next checkpoints drawn as gates
+local GPS_STOPS = 10     -- BeamNG.Earth's GPS takes 10 stops: a longer route's next ones, moved on GPS_STOPS / 2 at a time
 local GHOST_ALPHA = 0.5  -- the ghost car's mesh alpha
 local GHOST_DT = 0.2     -- s between box-ghost samples
 local GHOST_MAX = 9000   -- samples (30 min); a longer run is still timed, without a ghost
@@ -232,9 +233,13 @@ local function setGps()
   if not (a and route) then return end
   if route.gps == false then return a.gpsClear() end   -- (a course the GPS cannot route, a closed circuit: gates only)
   local pts, n = {}, #route.points
-  for i = 2, n do                 -- (not the spawn point: it lies behind the grid, the GPS would turn us round)
+  -- (not the spawn point: it lies behind the grid, the GPS would turn us round; past the start: from the window holding
+  -- the next checkpoint, so it moves when half its stops are passed)
+  local half = GPS_STOPS / 2
+  local first = state == 'running' and 2 + math.floor((nextCp - 2) / half) * half or 2
+  for i = first, math.min(n, first + GPS_STOPS - 1) do
     local p = route.points[i]
-    pts[i - 1] = { lat = p[1], lon = p[2], name = i == 2 and 'Start' or i == n and 'Finish' or ('CP ' .. (i - 2)) }
+    pts[#pts + 1] = { lat = p[1], lon = p[2], name = i == 2 and 'Start' or i == n and 'Finish' or ('CP ' .. (i - 2)) }
   end
   local ok, why = a.gpsSetRoute(pts)
   if not ok then msg('GPS: ' .. tostring(why)) end
@@ -871,6 +876,7 @@ function M.onUpdate(dtReal, dtSim)
       sound('Missions>Checkpoint')
       progress(#splits, t)
       nextCp = nextCp + 1
+      if #pts - 1 > GPS_STOPS and (nextCp - 2) % (GPS_STOPS / 2) == 0 then setGps() end   -- (the window moved on)
     end
     clockT = clockT - dtReal
     if clockT <= 0 then

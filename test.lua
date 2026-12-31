@@ -469,7 +469,7 @@ alice.others, friend.others = nil, nil
 -- the shipped circuit: added by BeamRace, raced with gates only (no GPS route), the finish its start line
 check(routes()['ring-x'] and routes()['ring-x'].by == 'BeamRace' and routes()['ring-x'].gps == false
   and not routes()['Bad Name!'], 'a preset added (a bad one not)')
-check(routes()['long-x'] and not routes()['long-gps'], 'more than 11 points only without GPS')
+check(routes()['long-x'] and routes()['long-gps'], 'a shipped route takes more than the GPS\'s 11 points')
 local kinds = {}                                    -- (as the UI app gets them: its tabs)
 for _, r in ipairs(uiState(alice).routes) do kinds[r.name] = r.kind or 'user' end
 check(kinds['ring-x'] == 'road' and kinds['long-x'] == 'scenic' and kinds.old1 == 'user',
@@ -494,6 +494,19 @@ alice:say('/race delete ring-x')
 check(routes()['ring-x'] and last(alice):find('cannot be deleted'), 'a shipped route cannot be deleted')
 serverEvent('brcRoute', 0, enc({ name = 'ring-x', points = { { 50.80, 7.20 }, { 50.8001, 7.20 }, { 50.81, 7.20 } } }))
 check(routes()['ring-x'].by == 'BeamRace' and last(alice):find('another name'), 'nor overwritten by a saved route')
+
+-- a shipped route past the GPS's 10 stops: the GPS gets the next 10, moved on when half of them are passed
+alice.M.ui('start', 'long-gps')
+check(alice.gpsSet and #alice.gpsSet == 10 and alice.gpsSet[1].name == 'Start' and alice.gpsSet[10].name == 'CP 9',
+  'the GPS: the start and the next 9 stops')
+launch({ alice, friend })
+alice:drive({ { alice.lat, alice.lon }, LONG[3], LONG[4], LONG[5], LONG[6], LONG[7] }, 20)
+check(alice.gpsSet[1].name == 'CP 5' and alice.gpsSet[#alice.gpsSet].name == 'Finish' and #alice.gpsSet == 8,
+  'CP 4 passed: from CP 5 on to the finish')
+alice:drive({ { alice.lat, alice.lon }, LONG[8], LONG[9], LONG[10], LONG[11], LONG[12], LONG[13], LONG[14],
+  { LONG[14][1] + 0.0005, LONG[14][2] } }, 20)
+check(routes()['long-gps'].times.Alice and #routes()['long-gps'].times.Alice.splits == 12, 'and timed through all 12')
+alice:say('/race stop')
 
 -- the UI app's buttons: start, ghost mode, delete (the race on it ends)
 alice.M.ui('start', 'ab-1')
