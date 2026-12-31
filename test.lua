@@ -65,6 +65,12 @@ mkdirp('Resources/Server/BeamRace')
 local f = io.open('Resources/Server/BeamRace/data.json', 'w')
 f:write(enc({ routes = { old1 = { by = 'X', rev = 1, times = { X = { t = 9 } }, best = { by = 'X', t = 9 }, points = { { 50.85, 7.22 }, { 50.86, 7.22 } } } } }))   -- (times from before the standing start: dropped)
 f:close()
+-- a route shipped with the plugin (presets.json): a closed circuit the GPS cannot route (gps = false)
+local RING = { { 50.8490, 7.2300 }, { 50.8492, 7.2300 }, { 50.8510, 7.2300 }, { 50.8510, 7.2330 }, { 50.8470, 7.2330 },
+  { 50.8470, 7.2300 }, { 50.8492, 7.2300 } }
+f = io.open('Resources/Server/BeamRace/presets.json', 'w')
+f:write(enc({ routes = { ['ring-x'] = { points = RING, dist = 1500, gps = false }, ['Bad Name!'] = { points = RING } } }))
+f:close()
 dofile(SRC .. '/server/main.lua')
 
 -- a fake player: its own copy of the client mod, of beamngEarth_api and of BeamMP's client side
@@ -454,6 +460,28 @@ check(#alice.entered == 1 and lastMsg(alice):find('keeps you out'), 'switched ou
 alice:say('/race stop')
 friend.M.ui('everyone')
 alice.others, friend.others = nil, nil
+
+-- the shipped circuit: added by BeamRace, raced with gates only (no GPS route), the finish its start line
+check(routes()['ring-x'] and routes()['ring-x'].by == 'BeamRace' and routes()['ring-x'].gps == false
+  and not routes()['Bad Name!'], 'a preset added (a bad one not)')
+alice.M.ui('start', 'ring-x')
+check(alice.gpsSet == nil and alice.gpsState == nil, 'no GPS route for it')
+launch({ alice, friend })
+alice.labels = {}
+frames({ alice }, 0.1)
+check(alice.labels['CP 1'] and alice.labels['CP 2'] and not alice.labels['CP 3'], 'the next 2 checkpoints drawn')
+alice:drive({ { alice.lat, alice.lon }, RING[2], RING[3] }, 20)
+alice.labels = {}
+frames({ alice }, 0.1)
+check(not alice.labels['CP 1'] and alice.labels['CP 2'] and alice.labels['CP 3'] and not alice.labels['CP 4'],
+  'CP 1 passed: CP 2 and 3 drawn')
+alice:drive({ { alice.lat, alice.lon }, RING[2], RING[3], RING[4], RING[5], RING[6], RING[2], { 50.8500, 7.2300 } }, 20)
+local rt = routes()['ring-x'].times.Alice
+check(rt and rt.t > 0 and #rt.splits == 5, 'a lap of it timed at its start line, its 4 checkpoints and the finish: ' .. enc(rt))
+alice:say('/race stop')
+alice:say('/race delete ring-x')
+check(not routes()['ring-x'] and readJson('Resources/Server/BeamRace/data.json').presets['ring-x'],
+  'deleted: it stays so (the server keeps which presets it added)')
 
 -- the UI app's buttons: start, ghost mode, delete (the race on it ends)
 alice.M.ui('start', 'ab-1')

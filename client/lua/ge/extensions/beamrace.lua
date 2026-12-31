@@ -17,7 +17,9 @@ local SETTLE = 2         -- s the roads must have stayed loaded before we report
 local COUNT = 3          -- s of countdown
 local GATE_W = 24        -- m: the start / finish line's width (a crossing counts within it)
 local GATE_H = 4         -- m: the drawn gate's height
-local GATE_COLOR = { start = { 0.2, 1, 0.3, 0.2 }, finish = { 1, 0.25, 0.2, 0.2 } }   -- (80 % transparent)
+local GATE_COLOR = { start = { 0.2, 1, 0.3, 0.2 }, finish = { 1, 0.25, 0.2, 0.2 },   -- (80 % transparent)
+  cp = { 1, 0.85, 0.1, 0.12 } }
+local CP_AHEAD = 2       -- the next checkpoints drawn as gates
 local GHOST_ALPHA = 0.5  -- the ghost car's mesh alpha
 local GHOST_DT = 0.2     -- s between box-ghost samples
 local GHOST_MAX = 9000   -- samples (30 min); a longer run is still timed, without a ghost
@@ -93,6 +95,10 @@ local function gate(at, from)
   local m = math.sqrt(ex * ex + ey * ey)
   if m < 1 then return { at[1], at[2], 0, 1 } end
   return { at[1], at[2], -ex / m, -ey / m }
+end
+local function finishGate(pts, gps)       -- (a circuit without GPS, see setGps: its finish line is its start line)
+  local f, st = pts[#pts], pts[2]
+  return gps == false and dist(f[1], f[2], st[1], st[2]) < 1 and gate(st, pts[1]) or gate(f, pts[#pts - 1])
 end
 local function crossed(gt, p0, p)
   local x0, y0 = enu(gt[1], gt[2], p0.lat, p0.lon)
@@ -224,6 +230,7 @@ end
 local function setGps()
   local a = api()
   if not (a and route) then return end
+  if route.gps == false then return a.gpsClear() end   -- (a course the GPS cannot route, a closed circuit: gates only)
   local pts, n = {}, #route.points
   for i = 2, n do                 -- (not the spawn point: it lies behind the grid, the GPS would turn us round)
     local p = route.points[i]
@@ -555,7 +562,9 @@ local function onLoad(data)
   selected, finished = d.name, nil
   local pts = d.points
   -- (the finish line across the way from the last stop before it, till the GPS's planned road says better: tuneFinish)
-  d.gStart, d.gFin, tuneT = gate(pts[2], pts[1]), gate(pts[#pts], pts[#pts - 1]), 0
+  d.gStart, d.gFin, tuneT = gate(pts[2], pts[1]), finishGate(pts, d.gps), 0
+  d.gCp = {}                                         -- (across the way from the point before)
+  for i = 3, #pts - 1 do d.gCp[i] = gate(pts[i], pts[i - 1]) end
   if type(d.ghost) == 'table' then ghostIn = { meta = d.ghost, parts = {}, got = 0 } end
   setGps()
   local a = api()
@@ -583,7 +592,7 @@ local function onReplay(data)
   if held() or state == 'running' then return end
   endReplay(true)
   replay = { name = d.name, drive = d.drive, driver = d.driver, all = d.all, phase = 'load', wait = 0, t = 0,
-    gStart = gate(d.points[2], d.points[1]), gFin = gate(d.points[#d.points], d.points[#d.points - 1]) }
+    gStart = gate(d.points[2], d.points[1]), gFin = finishGate(d.points, d.gps) }
   ghostIn = { meta = d.ghost, parts = {}, got = 0, replay = true }
   local a = api()
   local lat, lon = gridSpot(d.points, d.slot)
@@ -707,12 +716,12 @@ local function drawGhost(a, gt)
     ColorF(1, 1, 1, 1), true, false, ColorI(0, 0, 0, 160))
 end
 
-local function drawGate(a, gt, label, p)
+local function drawGate(a, gt, label, p, kind)
   local x, y = a.toGame(gt[1], gt[2], 0)
   if not x then return end
   local z = (a.groundHeight and a.groundHeight(x, y)) or p.z or 0
   -- ponytail: east / north taken as the game frame's (as drawGhost), the line turns ~1 deg per 50 km off the origin
-  local dx, dy, c = gt[3] * 0.5, gt[4] * 0.5, GATE_COLOR[label]
+  local dx, dy, c = gt[3] * 0.5, gt[4] * 0.5, GATE_COLOR[kind or label]
   z = z + GATE_H / 2
   pcall(debugDrawer.drawSquarePrism, debugDrawer, vec3(x - dx, y - dy, z), vec3(x + dx, y + dy, z),
     Point2F(GATE_H, GATE_W), Point2F(GATE_H, GATE_W), ColorF(c[1], c[2], c[3], c[4]))
@@ -868,6 +877,10 @@ function M.onUpdate(dtReal, dtSim)
   if a.rebasing and a.rebasing() then return end
   drawGate(a, route.gStart, 'start', p)
   drawGate(a, route.gFin, 'finish', p)
+  if state ~= 'done' then                           -- (the next checkpoints: from the first till GO)
+    local nx = state == 'running' and nextCp or 3
+    for i = nx, math.min(nx + CP_AHEAD - 1, #route.points - 1) do drawGate(a, route.gCp[i], 'CP ' .. (i - 2), p, 'cp') end
+  end
   local gt = (state == 'running' or state == 'done') and t or 0
   if ghost then carUpdate(a, p, gt, dtReal, held()) end            -- (held: parked over the grid, see CAR_PARK)
   if ghost and (ghostMode == 'box' or ghostMode == 'car' and (not gc.spawned or gc.parked)) then drawGhost(a, gt) end

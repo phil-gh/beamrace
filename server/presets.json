@@ -1,0 +1,18 @@
+{
+ "note": "Routes shipped with BeamRace, added to a server once (see README). Points: spawn point, start line, checkpoints, finish. Course geometry (c) OpenStreetMap contributors, ODbL.",
+ "routes": {
+  "nordschleife": {"dist": 20746, "gps": false, "points": [
+    [50.342457, 6.958289],
+    [50.342039, 6.957754],
+    [50.340657, 6.933497],
+    [50.357508, 6.920236],
+    [50.372864, 6.937298],
+    [50.379306, 6.954588],
+    [50.372499, 6.978496],
+    [50.376919, 6.995619],
+    [50.363261, 6.998958],
+    [50.353282, 6.984907],
+    [50.342039, 6.957754]
+  ]}
+ }
+}

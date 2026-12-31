@@ -128,7 +128,8 @@ local function lineUp(name, r, by)
     order[i], order[j] = order[j], order[i]
   end
   local data, n, meta = ghostData(name, r)
-  local load = { id = starts, name = name, rev = r.rev, points = r.points, best = r.best and r.best.t, ghost = meta }
+  local load = { id = starts, name = name, rev = r.rev, points = r.points, best = r.best and r.best.t, ghost = meta,
+    gps = r.gps }
   for slot, pid in ipairs(order) do
     -- (not one still loading the mods, or without them: it would hold everyone for LOAD_MAX)
     active.waiting[pid] = up[pid]
@@ -146,7 +147,7 @@ local function replayRun(pid, name, r, all)
   local data, n, meta = ghostData(name, r)
   if not data then return say(pid, name .. ' has no record run to replay') end
   local me = MP.GetPlayerName(pid)
-  local msg, slot = { name = name, points = r.points, ghost = meta, driver = me, all = all }, 1
+  local msg, slot = { name = name, points = r.points, ghost = meta, driver = me, all = all, gps = r.gps }, 1
   for p in pairs(all and MP.GetPlayers() or { [pid] = me }) do
     msg.drive = p == pid
     if not msg.drive then slot = slot + 1 end
@@ -414,6 +415,19 @@ if db.timing ~= TIMING then                           -- (the routes stay)
   end
   db.timing = TIMING
   save()
+end
+-- the routes shipped beside this file (presets.json): each added once, so one deleted stays deleted
+do
+  local p, added = decode(readFile(DIR .. '/presets.json')), false
+  db.presets = db.presets or {}
+  for name, r in pairs(p and type(p.routes) == 'table' and p.routes or {}) do
+    if not (db.presets[name] or db.routes[name]) and validName(name) and type(r.points) == 'table'
+        and #r.points >= 3 and #r.points <= MAX_POINTS then
+      db.routes[name] = { v = 2, by = 'BeamRace', rev = 1, points = r.points, dist = r.dist, gps = r.gps, times = {} }
+      db.presets[name], added = true, true
+    end
+  end
+  if added then save() end
 end
 math.randomseed(os.time())
 MP.RegisterEvent('onChatMessage', 'BR_onChat')
