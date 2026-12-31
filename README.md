@@ -44,6 +44,12 @@ auth key, no zip: `server/main.lua` runs inside the game, and saving it or the c
 is lost: Start again); saving the app's `app.js` reloads the UI. Routes and times: `settings/beamraceDev/` in the user
 folder (`settings/beamracedev/` on Linux). Not testable this way: several players, the ghost car (the box only), chat commands.
 
+End-to-end check, on demand: in BeamNG.Earth single player with the dev setup, run `beamraceDev.e2e()` in the game's Lua
+console (or through its MCP server, Options › Advanced); `beamraceDev.e2eResult` then says `PASS` or `FAIL: step`. It
+races a real road on Tenerife (~1 min) in the fixture's car, replaying a human run with BeamNG's script AI: saved from
+GPS stops, start, GO, checkpoint, finish, the crash after the line, Stop, the ghost and its run past the finish. The run
+and the car: `dev/beamraceDev/e2e.json`.
+
 Joining a BeamMP server switches all your own mods off: switch `beamrace` and `beamrace_dev` on again in the mod
 manager afterwards.
 
@@ -103,7 +109,7 @@ reaches the others at the next race start.
 |---|---|
 | `client/` | the client mod (`beamrace.zip`): `lua/ge/extensions/beamrace.lua`, the UI app in `ui/modules/apps/BeamRace/`, `scripts/beamrace/modScript.lua` |
 | `server/main.lua` | the server plugin |
-| `dev.sh`, `dev.ps1`, `dev/` | live-reload dev setup (above), not in the zip |
+| `dev.sh`, `dev.ps1`, `dev/` (with the end-to-end fixture) | live-reload dev setup (above), not in the zip |
 | `test.sh`, `test.lua` | offline check: the real plugin and two client copies against a fake BeamMP and BeamNG.Earth (bash, e.g. Git Bash on Windows; needs `luajit`, `lua5.4` and a BeamNG.drive install for its JSON decoder: `BEAMNG_DIR`, default Steam's on Linux; `LUAJIT`, `LUA54` name other binaries) |
 | `install.sh`, `install.ps1` | build and install (`BEAMMP_SERVER` / `-Server`); the bash one tests first |
 
