@@ -184,7 +184,8 @@ def build(name, how, src, o, rels, tags):
 
 if __name__ == '__main__':
     todo = [r for r in ROUTES if not sys.argv[1:] or r[0] in sys.argv[1:]]
-    rels, tags = relations(sorted({r[2] for r in todo if r[1] != 'scenic'})) if any(r[1] != 'scenic' for r in todo) else ({}, {})
+    ids = sorted({r[2] for r in todo if r[1] != 'scenic'})
+    rels, tags = relations(ids) if ids else ({}, {})
     data = json.load(open(OUT))
     for name, how, src, o in todo:
         data['routes'][name] = build(name, how, src, o, rels, tags)
