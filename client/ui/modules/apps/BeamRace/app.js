@@ -32,8 +32,9 @@ angular.module('beamng.apps')
     '.br-app button.br-picked{box-shadow:inset 0 0 0 2px #ff6600}' +
     '.br-app button.br-del{flex:none;min-width:44px}' +
     '.br-app .br-opt{display:flex;align-items:center;gap:6px;margin:4px 0 8px;font-size:13px;cursor:pointer}' +
+    '.br-app .br-opt input{width:18px;height:18px;margin:0;accent-color:#f80}' +
     '.br-app small{opacity:.6;font-weight:400;white-space:nowrap}' +
-    '.br-app input{all:unset;box-sizing:border-box;width:100%;min-height:44px;padding:8px 10px;border-radius:8px;background:rgba(255,255,255,.12);font-size:16px;cursor:text}' +
+    '.br-app input[type=text]{all:unset;box-sizing:border-box;width:100%;min-height:44px;padding:8px 10px;border-radius:8px;background:rgba(255,255,255,.12);font-size:16px;cursor:text}' +
     // (driving: all of it fades out; in a race the clock stays, without the box)
     '.br-app,.br-app .br-page>*{transition:opacity .5s,background-color .5s}' +
     '.br-app.br-fast,.br-app.br-fast .br-page>*{transition-duration:2s}' +
