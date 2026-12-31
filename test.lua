@@ -285,6 +285,19 @@ check(math.abs(routes()['loop-1'].dist - 2000) < 20, string.format('route distan
 check(g and g.by == 'Alice' and #g.d > 1000, string.format('box ghost stored (%d bytes)', g and #g.d or 0))
 check(g.car and g.car.v.jbm == 'pickup' and #g.car.p > 16000 and #g.car.i > 10,
   string.format('car ghost stored (%d bytes of samples, %d input changes)', g.car and #g.car.p or 0, g.car and #g.car.i or 0))
+
+-- the run past the finish: recorded on TAIL s (the ghost drives on, or crashes), then the ghost again, longer
+local function count(s) return select(2, s:gsub(';', '')) + 1 end
+local n0, b0 = count(g.car.p), count(g.d)
+alice:drive({ { alice.lat, alice.lon }, { A[1] - 0.002, A[2] } }, 8)   -- (~200 m on: 25 s)
+frames({ alice }, 6)
+local g2 = readJson('Resources/Server/BeamRace/ghosts/loop-1.json')
+check(g2.t == t1.t and count(g2.car.p) - n0 >= 290 and count(g2.d) - b0 >= 145,
+  string.format('the ghost again, 30 s past the finish: +%d car samples, +%d box', count(g2.car.p) - n0, count(g2.d) - b0))
+check(tonumber(g2.d:match('([%d%.%-]+),[^;]*$')) < A[1] - 0.0015, 'its tail drives on past the finish line')
+serverEvent('brcGhost', 1, enc({ id = 'x', i = 1, n = 1, route = 'loop-1', rev = routes()['loop-1'].rev, t = t1.t,
+  d = enc({ d = '1,2,3,4;5,6,7,8' }) }))
+check(#readJson('Resources/Server/BeamRace/ghosts/loop-1.json').d == #g2.d, 'a ghost not by the record holder: not kept')
 local st = uiState(friend).race.standings
 check(st[1] and st[1].name == 'Alice' and st[1].best > 250, 'standings: Alice finished')
 check(uiState(alice).last and uiState(alice).finished == uiState(alice).last and not uiState(friend).last,

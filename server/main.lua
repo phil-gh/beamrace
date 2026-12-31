@@ -267,20 +267,23 @@ local function onProgress(pid, d)
   broadcast()
 end
 
+-- a record run's ghost, after its result: at the finish, and again with the run past it (the client's TAIL)
+-- { d = box track "lat,lon,alt,hdg;...", car = real-car recording or nil }
 local function onGhost(pid, d)
   if not (d and type(d.id) == 'string' and num(d.n, 1, math.ceil(GHOST_MAX_BYTES / CHUNK)) and num(d.i, 1, d.n)
-          and d.i % 1 == 0 and d.n % 1 == 0 and type(d.d) == 'string' and #d.d <= CHUNK) then return end
+          and d.i % 1 == 0 and d.n % 1 == 0 and type(d.d) == 'string' and #d.d <= CHUNK and type(d.route) == 'string'
+          and num(d.t, 1, 86400)) then return end
   local p = pending[pid]
   if not p or p.id ~= d.id then p = { id = d.id, n = d.n, parts = {}, got = 0 } pending[pid] = p end
   if not p.parts[d.i] then p.parts[d.i], p.got = d.d, p.got + 1 end
-end
-
--- the ghost a player sent with their result: { d = box track "lat,lon,alt,hdg;...", car = real-car recording or nil }
-local function ghostOf(pid, id)
-  local p = pending[pid]
-  local g = p and p.id == id and p.got == p.n and decode(table.concat(p.parts))
-  if not (g and type(g.d) == 'string' and g.d:match('^[%d%.,;%-]*$')) then return nil end
-  return g.d, type(g.car) == 'table' and g.car or nil
+  if p.got < p.n then return end
+  pending[pid] = nil
+  local r, who, g = db.routes[d.route], MP.GetPlayerName(pid), decode(table.concat(p.parts))
+  -- (the record's own run only: still the record, by them, of that time)
+  if not (r and d.rev == r.rev and r.best and r.best.by == who and r.best.t == d.t and type(g) == 'table'
+          and type(g.d) == 'string' and g.d:match('^[%d%.,;%-]*$')) then return end
+  writeFile(ghostPath(d.route), encode({ by = who, t = d.t, splits = r.best.splits, d = g.d,
+    car = type(g.car) == 'table' and g.car or nil }))
 end
 
 local function onResult(pid, d)
@@ -297,14 +300,8 @@ local function onResult(pid, d)
   if record then
     r.best = { by = who, t = d.t, splits = s }
     r.dist = num(d.dist, 0, 1e7) and d.dist or r.dist     -- (the record run's distance driven)
-    local box, car = ghostOf(pid, d.ghost)
-    if box then
-      writeFile(ghostPath(d.route), encode({ by = who, t = d.t, splits = s, d = box, car = car }))
-    else
-      os.remove(ghostPath(d.route))
-    end
+    os.remove(ghostPath(d.route))                         -- (the new record's follows: onGhost)
   end
-  pending[pid] = nil
   save()
   if active and active.id == d.id and active.name == d.route and active.rev == r.rev then   -- (the time counts anyway)
     local e = active.runs[who] or {}

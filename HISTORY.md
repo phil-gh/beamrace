@@ -29,3 +29,5 @@ Short record of the work so far (Dec 2026).
 14. **Ghost car at GO:** loads parked hidden over the grid during loading and countdown, no box for the first seconds.
 15. **Dev mode on Linux:** `dev.sh` links the mod and starts BeamNG.Earth; links at the top only (the game does not
     mount links inside a mod folder), `dev.ps1` moved to the same layout. The game's MCP server drives it.
+16. **Ghost past the finish:** a record run is recorded on for 30 s after the line and its ghost sent again; the
+    ghost plays on after our own finish too.

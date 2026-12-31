@@ -24,6 +24,7 @@ local GHOST_MAX = 9000   -- samples (30 min); a longer run is still timed, witho
 local GHOST_Z = 0.75     -- m: the ghost box's centre over the recorded position (calibration knob)
 local CAR_DT = 0.1       -- s between real-car samples
 local CAR_MAX = 18000    -- samples (30 min)
+local TAIL = 30          -- s: a record run recorded on past the finish (the ghost drives on, or crashes), then sent again
 local CAR_SEND = 1 / 30  -- s between position packets to the ghost car (BeamMP sends 50 a second)
 local CAR_CLEAR = 15     -- m: the ghost car spawns only this far from us (it is solid until its ghost flag is on)
 local CAR_PARK = 50      -- m: over its start, hidden, the ghost car loads there while we are held (it takes seconds)
@@ -45,6 +46,7 @@ local registered = false
 local server = {}        -- the server's last brcState: { routes, race }
 local selected = nil     -- the route the app's Start button means: ours, till someone's start moves everyone to theirs
 local lasts, finished = {}, nil   -- our last time per route { rev, t }; this start's finish time
+local tail = nil         -- after a record finish: { route, rev, t } till its ghost goes up with TAIL s more
 local clock = 0          -- s of sim time (the ghost car's packet clock)
 local banner = nil       -- the big text mid screen: { text, left (s), scale, diff (s to the ghost), by }
 -- real-car recording: BeamMP's latest position packet of our car, our inputs, the run's samples
@@ -167,6 +169,23 @@ function M.ui(cmd, arg)
   end
 end
 
+local function sendGhost(m)                -- the run's ghost so far, for the record m = { route, rev, t } (the server checks)
+  local car = not carBad and carVeh and #carS > 1 and #carS <= CAR_MAX
+    and { v = carVeh, p = table.concat(carS, ';'), i = carI } or nil
+  local box = #samples <= GHOST_MAX and table.concat(samples, ';') or nil
+  local data = box and jsonEncode({ d = box, car = car })
+  if not data then return end
+  local id, n = tostring(os.time()) .. '-' .. tostring(math.random(1000000)), math.ceil(#data / CHUNK)
+  for i = 1, n do
+    send('brcGhost', { id = id, i = i, n = n, route = m.route, rev = m.rev, t = m.t,
+      d = data:sub((i - 1) * CHUNK + 1, i * CHUNK) })
+  end
+end
+
+local function endTail()                   -- (early too: a teleport, a new start, the race ended)
+  if tail then sendGhost(tail) tail = nil end
+end
+
 local function setGps()
   local a = api()
   if not (a and route) then return end
@@ -227,7 +246,7 @@ function M._inputs(data, id)
   if type(d) ~= 'table' then return end
   for k, v in pairs(d) do
     inputs[k] = v
-    if state == 'running' then bucket = bucket or {} bucket[k] = v end
+    if state == 'running' or tail then bucket = bucket or {} bucket[k] = v end
   end
 end
 
@@ -493,6 +512,7 @@ end
 local function onLoad(data)
   local d = jsonDecode(data)
   if type(d) ~= 'table' or type(d.points) ~= 'table' or #d.points < 3 then return end
+  endTail()
   carDespawn()
   route, state, ghost, ghostIn, face, faceT = d, 'loading', nil, nil, nil, nil
   grid = { wait = 0, settled = 0, hold = 0 }
@@ -537,6 +557,7 @@ local function onGhost(data)
 end
 
 local function onStop()
+  endTail()
   carDespawn()
   if held() then freeze(false) end
   route, state, ghost, ghostIn, banner = nil, 'idle', nil, nil, nil
@@ -587,21 +608,13 @@ local function vsGhost(i, time)           -- s to the ghost at split i, and whos
 end
 
 local function finish()
-  -- the ghost goes up only when this run beats the best we were given (the server keeps only a record's)
+  send('brcResult', { route = route.name, rev = route.rev, id = route.id, t = t, splits = splits, dist = driven })
+  -- the ghost goes up only when this run beats the best we were given (the server keeps only a record's): now, for a
+  -- start right away, and again with the run past the finish (TAIL)
   if not route.best or t < route.best then
-    local car = not carBad and carVeh and #carS > 1 and #carS <= CAR_MAX
-      and { v = carVeh, p = table.concat(carS, ';'), i = carI } or nil
-    local box = #samples <= GHOST_MAX and table.concat(samples, ';') or nil
-    local data = box and jsonEncode({ d = box, car = car })
-    local id, n = nil, 0
-    if data then
-      id, n = tostring(os.time()) .. '-' .. tostring(math.random(1000000)), math.ceil(#data / CHUNK)
-      for i = 1, n do send('brcGhost', { id = id, i = i, n = n, d = data:sub((i - 1) * CHUNK + 1, i * CHUNK) }) end
-    end
-    send('brcResult', { route = route.name, rev = route.rev, id = route.id, t = t, splits = splits, ghost = id, n = n, dist = driven })
     route.best = t
-  else
-    send('brcResult', { route = route.name, rev = route.rev, id = route.id, t = t, splits = splits, n = 0, dist = driven })
+    tail = { route = route.name, rev = route.rev, t = t }
+    sendGhost(tail)
   end
   flash('Finish! ' .. fmt(t), 4, 4, vsGhost(#splits, t))
   sound('Missions>Checkpoint')
@@ -690,13 +703,16 @@ function M.onUpdate(dtReal, dtSim)
     if tuneT <= 0 then tuneT = 1 tuneFinish(a) end
   end
 
-  if state == 'running' then
-    t = t + dtSim
-    driven = driven + dist(p0.lat, p0.lon, p.lat, p.lon)
+  if state == 'running' or state == 'done' then t = t + dtSim end    -- (done too: the ghost drives on past its finish)
+  if state == 'running' or tail then
     while #samples * GHOST_DT <= t and #samples <= GHOST_MAX do     -- (a hitch: repeat the pose, the ghost keeps time)
       samples[#samples + 1] = string.format('%.6f,%.6f,%.1f,%d', p.lat, p.lon, p.alt or 0, math.floor(p.heading or 0))
     end
     while #carS * CAR_DT <= t and #carS <= CAR_MAX do carSample(a, p) end
+  end
+  if tail and t - tail.t >= TAIL then endTail() end
+  if state == 'running' then
+    driven = driven + dist(p0.lat, p0.lon, p.lat, p.lon)
     if nextCp == #pts then
       if crossed(route.gFin, p0, p) then
         splits[#splits + 1] = t
@@ -720,12 +736,13 @@ function M.onUpdate(dtReal, dtSim)
   if a.rebasing and a.rebasing() then return end
   drawGate(a, route.gStart, 'start', p)
   drawGate(a, route.gFin, 'finish', p)
-  local gt = state == 'running' and t or 0
+  local gt = (state == 'running' or state == 'done') and t or 0
   if ghost then carUpdate(a, p, gt, dtReal, held()) end            -- (held: parked over the grid, see CAR_PARK)
   if ghost and (ghostMode == 'box' or ghostMode == 'car' and (not gc.spawned or gc.parked)) then drawGhost(a, gt) end
 end
 
 function M.onBeamNGEarthTeleported()
+  endTail()
   prevP = nil                                       -- (no line crossed between where we were and where we are)
   if face then faceT = 1 end                        -- (a second for BeamNG.Earth to set the car down)
   if grid.needTp then grid.needTp, grid.wait = false, -0.8 end
