@@ -30,9 +30,11 @@ mine.TriggerServerEvent = function(name, data)
   local fn = server and server.env[server.events[name]]
   if fn then fn(0, data) end
 end
+-- (BeamMP gets every handler too: the client registers once, in single player, and a BeamMP session joined later has to
+-- reach it; else the real server's events went nowhere and a race started there never loaded)
 mine.AddEventHandler = function(name, fn, ...)
-  if not ours(name) then return orig.AddEventHandler and orig.AddEventHandler(name, fn, ...) end
-  handlers[name] = fn
+  if type(name) == 'string' and name:sub(1, 3) == 'brc' then handlers[name] = fn end
+  if orig.AddEventHandler then return orig.AddEventHandler(name, fn, ...) end
 end
 
 -- (again if BeamMP set its own after us; true: the client has to register anew)
