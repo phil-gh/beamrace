@@ -380,12 +380,13 @@ local function follows(c)
   for _, v in ipairs(c.vlua) do if v:find('^ai.startFollowing') then n, last = n + 1, v end end
   return n, last
 end
-alice.vlua, friend.vlua = {}, {}
+alice.vlua, friend.vlua, alice.labels = {}, {}, {}
 alice.M.ui('replay', 'loop-1')
 check(alice.teleported and not friend.teleported and uiState(alice).replay == 'loop-1', 'replay: Alice to the start, alone')
 frames({ alice }, 3)
 local n, cmd = follows(alice)
 check(n == 1 and cmd:find('"alwaysReset"%)$') and cmd:find('"t":0'), 'script AI drives her car along the record run')
+check((alice.labels.START or 0) > 0 and (alice.labels.FINISH or 0) > 0, 'its start and finish lines drawn')
 alice.api.rebasing = function() return true end
 frames({ alice }, 0.5)
 alice.api.rebasing = function() return false end

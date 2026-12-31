@@ -573,7 +573,8 @@ local function onReplay(data)
   if type(d) ~= 'table' or type(d.points) ~= 'table' or #d.points < 2 or type(d.ghost) ~= 'table' then return end
   if held() or state == 'running' then return end
   endReplay(true)
-  replay = { name = d.name, drive = d.drive, driver = d.driver, all = d.all, phase = 'load', wait = 0, t = 0 }
+  replay = { name = d.name, drive = d.drive, driver = d.driver, all = d.all, phase = 'load', wait = 0, t = 0,
+    gStart = gate(d.points[2], d.points[1]), gFin = gate(d.points[#d.points], d.points[#d.points - 1]) }
   ghostIn = { meta = d.ghost, parts = {}, got = 0, replay = true }
   local a = api()
   local lat, lon = gridSpot(d.points, d.slot)
@@ -742,6 +743,8 @@ local function updateReplay(a, p, dt)
     r.rebased = r.rebased or r.phase == 'drive'
     return
   end
+  drawGate(a, r.gStart, 'start', p)        -- (its start and finish lines, as in a race)
+  drawGate(a, r.gFin, 'finish', p)
   if r.phase == 'load' then                 -- (there, its roads loaded, the run received)
     r.wait = roadsLoaded() and (r.s or not r.drive) and r.wait + dt or 0
     if r.wait < SETTLE then return end
