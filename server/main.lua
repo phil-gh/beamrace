@@ -447,13 +447,16 @@ for name, r in pairs(db.routes) do                    -- (from before the scoreb
   end
 end
 if moved then save() end
--- the routes shipped beside this file (presets.json): added if missing, never deleted nor overwritten (kind set)
+-- the routes shipped beside this file (presets.json): added if missing, never deleted nor overwritten by players (kind
+-- set); one BeamRace changed (a higher rev) replaces our copy, its times and ghosts with it (they were of another course)
 do
   local p, added = decode(readFile(DIR .. '/presets.json')), false
   for name, r in pairs(p and type(p.routes) == 'table' and p.routes or {}) do
-    if not db.routes[name] and validName(name) and type(r.points) == 'table'
+    local old, rev = db.routes[name], num(r.rev, 1, 1e6) and r.rev or 1
+    if (not old or old.kind and rev > old.rev) and validName(name) and type(r.points) == 'table'
         and #r.points >= 3 and #r.points <= MAX_GATES then
-      db.routes[name] = { v = 2, by = 'BeamRace', rev = 1, points = r.points, dist = r.dist, gps = r.gps, times = {}, top = {},
+      if old then dropGhosts(name, old) end
+      db.routes[name] = { v = 2, by = 'BeamRace', rev = rev, points = r.points, dist = r.dist, gps = r.gps, times = {}, top = {},
         kind = r.kind == 'scenic' and 'scenic' or 'road' }    -- (the routes menu's tab; the players' own: none)
       added = true
     end

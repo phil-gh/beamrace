@@ -101,7 +101,8 @@ Or in chat:
 - Saving a route again under the same name replaces it and clears its times.
 
 **Shipped routes:** `server/presets.json` holds routes that come with BeamRace, added to a server when missing; they
-cannot be deleted or overwritten. Road races: the Nordschleife (a full lap, and `nordschleife-btg`, bridge to
+cannot be deleted or overwritten by players. One BeamRace corrects comes with a higher `rev` and replaces the server's
+copy, its times and ghosts with it (they were of the old course). Road races: the Nordschleife (a full lap, and `nordschleife-btg`, bridge to
 gantry, below), Spa, Monaco, Guia (Macau), Mount Panorama (Bathurst), Snaefell Mountain (Isle of Man), Pikes Peak,
 and the historic Montjuïc and Solitude circuits; scenic: Grand Canyon (East Rim Drive), Stelvio Pass, Transfăgărășan.
 Up to 64 points: the GPS gets the next 10 stops at a time, moved on once half of them are passed. Courses the GPS

@@ -45,3 +45,6 @@ Short record of the work so far (Dec 2026).
     route's details in the UI app list them, each to replay (▶ moved there; `/race replay NAME N`). A car's resets
     during a run are recorded, and the ghost car and replays are reset and repaired there: a hard crash no longer
     leaves a replayed car unable to drive. Records from before become the first run, their ghosts kept.
+21. **Grand Canyon start:** the route started in Grand Canyon Village, where the road turns round 130 m after the
+    start line: it starts past that now, heading east. Shipped routes take a `rev`: a higher one replaces a server's
+    copy (and its times), so such a fix reaches existing servers.

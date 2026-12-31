@@ -646,7 +646,16 @@ local raw = readJson('Resources/Server/BeamRace/data.json')
 raw.routes['loop-1'].top, raw.routes['loop-1'].seq = nil, nil
 f = io.open('Resources/Server/BeamRace/data.json', 'w') f:write(enc(raw)) f:close()
 f = io.open('Resources/Server/BeamRace/ghosts/loop-1.json', 'w') f:write(enc({ by = 'Friend', d = 'old' })) f:close()
+-- a shipped route changed by BeamRace (a higher rev) replaces our copy and its times; one not changed keeps them
+check(next(routes()['ring-x'].times) and next(routes()['long-gps'].times), '(times on the shipped routes before)')
+f = io.open('Resources/Server/BeamRace/presets.json', 'w')
+f:write(enc({ routes = { ['ring-x'] = { points = RING, dist = 1600, gps = false, rev = 2 }, ['long-gps'] = { points = LONG },
+  ['loop-1'] = { points = RING, rev = 9 } } }))
+f:close()
 dofile(SRC .. '/server/main.lua')
+check(routes()['ring-x'].rev == 2 and routes()['ring-x'].dist == 1600 and not next(routes()['ring-x'].times)
+  and next(routes()['long-gps'].times) and routes()['loop-1'].by == 'Alice',
+  'a shipped route of a higher rev replaces ours, its times gone; the others kept, a player\'s route never')
 tl = routes()['loop-1'].top
 check(#tl == 1 and tl[1].by == 'Friend' and tl[1].id == 1 and io.open('Resources/Server/BeamRace/ghosts/loop-1.json') == nil
   and readJson('Resources/Server/BeamRace/ghosts/loop-1.1.json').d == 'old', 'an old record: the first run, its ghost kept')
