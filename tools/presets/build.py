@@ -36,6 +36,38 @@ ROUTES = [  # name, how, OSM relation or anchors, options
                                 (45.3663, 24.63797)], {}),                                # DN7C, on its west shore
 ]
 
+DESC = {  # shown in the app's route overview (500 characters at most)
+  'nordschleife': 'The Green Hell: one full lap of the Nürburgring Nordschleife through the Eifel forest, from just past Döttinger Höhe.',
+  'nordschleife-btg': 'Bridge to gantry: the Nordschleife as tourist drivers time it, from the start of Döttinger Höhe around to just before the bridge.',
+  'pikes-peak': 'The Race to the Clouds: the hill climb up Pikes Peak, Colorado, finishing high above the tree line.',
+  'snaefell-mountain': 'The Isle of Man TT course: a lap on public roads through villages and over Snaefell Mountain.',
+  'mount-panorama': 'Bathurst: up and over Mount Panorama, then the long run down Conrod Straight.',
+  'montjuic': 'The old Grand Prix street circuit on Montjuïc hill in Barcelona.',
+  'solitude': 'The Solitude circuit in the woods outside Stuttgart: fast, flowing public roads.',
+  'monaco': 'The Grand Prix streets of Monte Carlo. Gates only, no GPS: tight, narrow and unforgiving.',
+  'guia': "Macau's Guia circuit: long flat-out straights and a very narrow climb through the old town. Gates only.",
+  'spa': 'Spa-Francorchamps in the Ardennes, with Eau Rouge and Raidillon. Gates only.',
+  'grand-canyon': 'A scenic run along East Rim Drive (AZ 64) on the south rim of the Grand Canyon.',
+  'stelvio': 'The Stelvio Pass from Prad: hairpin after hairpin up into the Italian Alps.',
+  'transfagarasan': "The Transfăgărășan, Romania's mountain road across the Carpathians, along its west shore.",
+}
+TITLE = {  # shown in the app instead of the name (the route's id: its times, ghosts and /race NAME)
+  'nordschleife': "Nordschleife",
+  'nordschleife-btg': "Nordschleife BTG",
+  'pikes-peak': "Pikes Peak",
+  'snaefell-mountain': "Snaefell Mountain",
+  'mount-panorama': "Mount Panorama",
+  'montjuic': "Montjuïc",
+  'solitude': "Solitude",
+  'monaco': "Monaco",
+  'guia': "Guia",
+  'spa': "Spa-Francorchamps",
+  'grand-canyon': "Grand Canyon",
+  'stelvio': "Stelvio Pass",
+  'transfagarasan': "Transfăgărășan",
+}
+LINE_MAX = 400                                      # points of a course's road line (server/main.lua MAX_LINE)
+
 # geometry ---------------------------------------------------------------------------------------------------------
 def dist(a, b):
     la1, lo1, la2, lo2 = map(math.radians, (a[0], a[1], b[0], b[1]))
@@ -63,6 +95,20 @@ def stray(pl, s):                                   # m the 120 m before s stray
     xy = lambda p: ((p[1] - a[1]) * 111320 * math.cos(math.radians(a[0])), (p[0] - a[0]) * 111320)
     bx, by = xy(b); n = math.hypot(bx, by) or 1
     return max(abs(xy(at(pl, s - 120 + k * 10))[0] * by - xy(at(pl, s - 120 + k * 10))[1] * bx) / n for k in range(13))
+def part(pl, s0, s1):                               # pl from s0 to s1 metres along it
+    out, s = [at(pl, s0)], 0
+    for i in range(1, len(pl)):
+        s += dist(pl[i - 1], pl[i])
+        if s0 < s < s1: out.append(pl[i])
+    return out + [at(pl, s1)]
+def thin(pl, tol=4):                                # Douglas-Peucker, coarser till it fits LINE_MAX
+    keep, todo = {0, len(pl) - 1}, [(0, len(pl) - 1)]
+    while todo:
+        a, b = todo.pop()
+        far = max(range(a + 1, b), key=lambda i: off(pl[i], [pl[a], pl[b]]), default=None)
+        if far is not None and off(pl[far], [pl[a], pl[b]]) > tol: keep.add(far); todo += [(a, far), (far, b)]
+    out = [[round(pl[i][0], 6), round(pl[i][1], 6)] for i in sorted(keep)]
+    return out if len(out) <= LINE_MAX else thin(pl, tol * 2)
 def nearest(pl, p): return min(range(len(pl)), key=lambda k: dist(pl[k], p))
 
 # services ---------------------------------------------------------------------------------------------------------
@@ -155,7 +201,7 @@ def points(T, loop, section=None, scenic=False):
     D = s1 - s0
     n = min(61, round(D / min(600, D / 12)) - 1)
     pts = [spawn] + [at(line, s0 + D * k / (n + 1)) for k in range(n + 2)]
-    return [[round(p[0], 6), round(p[1], 6)] for p in pts], D
+    return [[round(p[0], 6), round(p[1], 6)] for p in pts], D, thin(part(line, s0, s1))
 
 # build ----------------------------------------------------------------------------------------------------------------
 def build(name, how, src, o, rels, tags):
@@ -170,8 +216,8 @@ def build(name, how, src, o, rels, tags):
             anchors = [at(pl, k * 300.0) for k in range(int(length(pl) // 300) + 1)] + [pl[-1]]
             T = osrm_through(anchors + ([anchors[0]] if loop else []), 25)
         T = from_start(T, start, loop)
-    pts, L = points(T, loop, o.get('section'), how == 'scenic')
-    r = {'dist': round(L)}
+    pts, L, road = points(T, loop, o.get('section'), how == 'scenic')
+    r = {'dist': round(L), 'title': TITLE[name], 'desc': DESC[name]}
     if how == 'scenic': r['kind'] = 'scenic'
     if o.get('rev'): r['rev'] = o['rev']
     if how == 'gates':
@@ -183,14 +229,15 @@ def build(name, how, src, o, rels, tags):
         print(f'{name}: {L / 1000:.2f} km, {len(pts) - 3} checkpoints; the GPS 10 stops at a time: '
               f'{length(g) / 1000:.2f} km, at most {worst:.0f} m off' + ('  <-- CHECK' if worst > 40 else ''))
     r['points'] = pts
+    r['line'] = road
     return r
 
 if __name__ == '__main__':
     todo = [r for r in ROUTES if not sys.argv[1:] or r[0] in sys.argv[1:]]
     ids = sorted({r[2] for r in todo if r[1] != 'scenic'})
     rels, tags = relations(ids) if ids else ({}, {})
-    data = json.load(open(OUT))
+    data = json.load(open(OUT, encoding='utf-8'))
     for name, how, src, o in todo:
         data['routes'][name] = build(name, how, src, o, rels, tags)
-    text = re.sub(r'\[\s+(-?[\d.]+),\s+(-?[\d.]+)\s+\]', r'[\1, \2]', json.dumps(data, indent=1))   # (a point a line)
-    with open(OUT, 'w') as f: f.write(text + '\n')
+    text = re.sub(r'\[\s+(-?[\d.]+),\s+(-?[\d.]+)\s+\]', r'[\1, \2]', json.dumps(data, indent=1, ensure_ascii=False))   # (a point a line; BeamNG reads no \u)
+    with open(OUT, 'w', encoding='utf-8', newline='\n') as f: f.write(text + '\n')
