@@ -58,10 +58,11 @@ manager afterwards.
 Shared routes, one race at a time for everyone, one scoreboard and the best run's ghost, for BeamNG.Earth on your
 BeamMP server.
 
-**UI app:** Escape → UI apps → add **BeamRace** (category BeamNG.Earth). Pick a route under **Routes**; the big **Start** button
+**UI app:** Escape → UI apps → add **BeamRace** (category BeamNG.Earth). Pick a route under **Routes** (tabs: your own
+**Custom** routes, the shipped **Road races** and **Scenic** routes, below); the big **Start** button
 and **Teleport** (to its spawn point) mean that one, and someone's start moves everyone to theirs. The main view shows
 your clock, last time and the record, and during a race the standings and **End race**. **Save route** saves the GPS
-route; routes are deleted in the list (click twice). Above 20 km/h the app fades out (in a race the clock stays) and
+route; your own routes are deleted in the list (click twice), the shipped ones cannot be. Above 20 km/h the app fades out (in a race the clock stays) and
 comes back below 15 km/h. The ghost button cycles **car → box → off**. In **Routes**, **▶** replays a route's record
 run (below); **Replays for everyone** there makes it a replay everyone watches.
 
@@ -90,12 +91,24 @@ Or in chat:
 - The stops: **stop 1 = spawn point**, **stop 2 = start line** (3 to 200 m after the spawn point: the line is across
   the way from one to the other), further stops = checkpoints, the **destination = finish line**. A loop: the
   destination back at the start line. Save before driving to the stops (a stop reached is dropped from the GPS).
-- Start and finish lines are drawn as green and red see-through gates, 24 m wide; checkpoints count within 25 m.
-  The finish line is turned across the road the GPS planned into it. A route has at most 11 stops.
+- Start and finish lines are drawn as green and red see-through gates, 24 m wide (a loop's one line: one green
+  START / FINISH gate), the next two checkpoints as yellow ones; checkpoints count within 25 m. The finish line is
+  turned across the road the GPS planned into it. A saved route has at most 11 stops (the map plans no more).
 - Routes saved before spawn points show as "old": save them again. Times from before the standing start at GO are
   dropped when the server first loads them (the routes stay).
 - Times are kept per player name; a BeamMP guest gets a new name every session.
 - Saving a route again under the same name replaces it and clears its times.
+
+**Shipped routes:** `server/presets.json` holds routes that come with BeamRace, added to a server when missing; they
+cannot be deleted or overwritten. Road races: the Nordschleife (a full lap, and `nordschleife-btg`, bridge to
+gantry, below), Spa, Monaco, Guia (Macau), Mount Panorama (Bathurst), Snaefell Mountain (Isle of Man), Pikes Peak,
+and the historic Montjuïc and Solitude circuits; scenic: Grand Canyon (East Rim Drive), Stelvio Pass, Transfăgărășan.
+Up to 64 points: the GPS gets the next 10 stops at a time, moved on once half of them are passed. Courses the GPS
+cannot drive (raceways: the Nordschleife, Spa) or detours on (Monaco, Guia) have no GPS route (`"gps": false`): the
+gates show the way, a loop's finish line is its start line. BeamNG.Earth 1.11.6 builds some Nordschleife bridges with
+a step (the one after Döttinger Höhe, Breidscheid, two on Döttinger Höhe): `nordschleife-btg` starts after the first
+and finishes before it. `tools/presets/build.py` builds them from OpenStreetMap (ODbL: the note in the file),
+checked against OSRM's car profile (the router BeamNG.Earth's GPS uses); see its header.
 
 **Ghost car (experimental):** the record run is recorded from the packets BeamMP sends for your car and played back
 as a virtual BeamMP player through BeamMP's own remote-car code, with BeamNG's per-vehicle ghost flag on: it drives
@@ -119,6 +132,8 @@ No race starts till it is over or someone ends it (`/race stop`).
 |---|---|
 | `client/` | the client mod (`beamrace.zip`): `lua/ge/extensions/beamrace.lua`, the UI app in `ui/modules/apps/BeamRace/`, `scripts/beamrace/modScript.lua` |
 | `server/main.lua` | the server plugin |
+| `server/presets.json` | the routes shipped with it (above) |
+| `tools/presets/build.py` | builds `presets.json` from OpenStreetMap (Python 3, network: Overpass, OSRM), not in the zip |
 | `dev.sh`, `dev.ps1`, `dev/` (with the end-to-end fixture) | live-reload dev setup (above), not in the zip |
 | `test.sh`, `test.lua` | offline check: the real plugin and two client copies against a fake BeamMP and BeamNG.Earth (bash, e.g. Git Bash on Windows; needs `luajit`, `lua5.4` and a BeamNG.drive install for its JSON decoder: `BEAMNG_DIR`, default Steam's on Linux; `LUAJIT`, `LUA54` name other binaries) |
 | `install.sh`, `install.ps1` | build and install (`BEAMMP_SERVER` / `-Server`); the bash one tests first |
