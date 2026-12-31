@@ -65,6 +65,15 @@ mkdirp('Resources/Server/BeamRace')
 local f = io.open('Resources/Server/BeamRace/data.json', 'w')
 f:write(enc({ routes = { old1 = { by = 'X', rev = 1, times = { X = { t = 9 } }, best = { by = 'X', t = 9 }, points = { { 50.85, 7.22 }, { 50.86, 7.22 } } } } }))   -- (times from before the standing start: dropped)
 f:close()
+-- a route shipped with the plugin (presets.json): a closed circuit the GPS cannot route (gps = false)
+local RING = { { 50.8490, 7.2300 }, { 50.8492, 7.2300 }, { 50.8510, 7.2300 }, { 50.8510, 7.2330 }, { 50.8470, 7.2330 },
+  { 50.8470, 7.2300 }, { 50.8492, 7.2300 } }
+f = io.open('Resources/Server/BeamRace/presets.json', 'w')
+local LONG = {}                                     -- (14 points: past the GPS's 11)
+for i = 1, 14 do LONG[i] = { 50.80 + i * 0.001, 7.20 } end
+f:write(enc({ routes = { ['ring-x'] = { points = RING, dist = 1500, gps = false }, ['Bad Name!'] = { points = RING },
+  ['long-x'] = { points = LONG, gps = false, kind = 'scenic' }, ['long-gps'] = { points = LONG } } }))
+f:close()
 dofile(SRC .. '/server/main.lua')
 
 -- a fake player: its own copy of the client mod, of beamngEarth_api and of BeamMP's client side
@@ -192,7 +201,9 @@ local function gpsStops(stops)                       -- the map's stops: waypoin
 end
 
 -- an old route (no spawn point): listed as old, not raced
-check(uiState(alice).routes[1].name == 'old1' and uiState(alice).routes[1].old == true, 'an old route shows as old')
+local old1
+for _, r in ipairs(uiState(alice).routes) do if r.name == 'old1' then old1 = r end end
+check(old1 and old1.old == true, 'an old route shows as old')
 alice:say('/race old1')
 check(last(alice):find('save it again'), 'an old route is not raced: ' .. last(alice))
 
@@ -455,6 +466,48 @@ alice:say('/race stop')
 friend.M.ui('everyone')
 alice.others, friend.others = nil, nil
 
+-- the shipped circuit: added by BeamRace, raced with gates only (no GPS route), the finish its start line
+check(routes()['ring-x'] and routes()['ring-x'].by == 'BeamRace' and routes()['ring-x'].gps == false
+  and not routes()['Bad Name!'], 'a preset added (a bad one not)')
+check(routes()['long-x'] and routes()['long-gps'], 'a shipped route takes more than the GPS\'s 11 points')
+local kinds = {}                                    -- (as the UI app gets them: its tabs)
+for _, r in ipairs(uiState(alice).routes) do kinds[r.name] = r.kind or 'user' end
+check(kinds['ring-x'] == 'road' and kinds['long-x'] == 'scenic' and kinds.old1 == 'user',
+  'a preset\'s kind (its tab): road by default, scenic if it says so; a player\'s route none')
+alice.M.ui('start', 'ring-x')
+check(alice.gpsSet == nil and alice.gpsState == nil, 'no GPS route for it')
+launch({ alice, friend })
+alice.labels = {}
+frames({ alice }, 0.1)
+check(alice.labels['CP 1'] and alice.labels['CP 2'] and not alice.labels['CP 3'], 'the next 2 checkpoints drawn')
+check(alice.labels['START / FINISH'] and not alice.labels['FINISH'], 'a loop: one start / finish gate')
+alice:drive({ { alice.lat, alice.lon }, RING[2], RING[3] }, 20)
+alice.labels = {}
+frames({ alice }, 0.1)
+check(not alice.labels['CP 1'] and alice.labels['CP 2'] and alice.labels['CP 3'] and not alice.labels['CP 4'],
+  'CP 1 passed: CP 2 and 3 drawn')
+alice:drive({ { alice.lat, alice.lon }, RING[2], RING[3], RING[4], RING[5], RING[6], RING[2], { 50.8500, 7.2300 } }, 20)
+local rt = routes()['ring-x'].times.Alice
+check(rt and rt.t > 0 and #rt.splits == 5, 'a lap of it timed at its start line, its 4 checkpoints and the finish: ' .. enc(rt))
+alice:say('/race stop')
+alice:say('/race delete ring-x')
+check(routes()['ring-x'] and last(alice):find('cannot be deleted'), 'a shipped route cannot be deleted')
+serverEvent('brcRoute', 0, enc({ name = 'ring-x', points = { { 50.80, 7.20 }, { 50.8001, 7.20 }, { 50.81, 7.20 } } }))
+check(routes()['ring-x'].by == 'BeamRace' and last(alice):find('another name'), 'nor overwritten by a saved route')
+
+-- a shipped route past the GPS's 10 stops: the GPS gets the next 10, moved on when half of them are passed
+alice.M.ui('start', 'long-gps')
+check(alice.gpsSet and #alice.gpsSet == 10 and alice.gpsSet[1].name == 'Start' and alice.gpsSet[10].name == 'CP 9',
+  'the GPS: the start and the next 9 stops')
+launch({ alice, friend })
+alice:drive({ { alice.lat, alice.lon }, LONG[3], LONG[4], LONG[5], LONG[6], LONG[7] }, 20)
+check(alice.gpsSet[1].name == 'CP 5' and alice.gpsSet[#alice.gpsSet].name == 'Finish' and #alice.gpsSet == 8,
+  'CP 4 passed: from CP 5 on to the finish')
+alice:drive({ { alice.lat, alice.lon }, LONG[8], LONG[9], LONG[10], LONG[11], LONG[12], LONG[13], LONG[14],
+  { LONG[14][1] + 0.0005, LONG[14][2] } }, 20)
+check(routes()['long-gps'].times.Alice and #routes()['long-gps'].times.Alice.splits == 12, 'and timed through all 12')
+alice:say('/race stop')
+
 -- the UI app's buttons: start, ghost mode, delete (the race on it ends)
 alice.M.ui('start', 'ab-1')
 check(uiState(friend).race and uiState(friend).race.name == 'ab-1', 'started from the UI app')
@@ -553,7 +606,8 @@ check(#uiState(friend).race.standings == 0, 'but not in the new start\'s standin
 -- the data survives a server restart
 dofile(SRC .. '/server/main.lua')
 alice:say('/race list')
-local l = alice.chat[#alice.chat - 1]
+local l = ''
+for _, c in ipairs(alice.chat) do if c:find('loop%-1 %(') then l = c end end
 check(l:find('loop%-1 %(2%.0 km, 1 checkpoints, by Alice, best 1:4.* by Friend%)'), 'after a restart: ' .. l)
 
 -- stop clears the GPS

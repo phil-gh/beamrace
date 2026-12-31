@@ -18,6 +18,9 @@ angular.module('beamng.apps')
     '.br-app .br-standing{display:flex;gap:8px;font-size:13px;font-variant-numeric:tabular-nums;padding:1px 4px}' +
     '.br-app .br-buttons{display:flex;gap:6px}' +
     '.br-app .br-row{display:flex;gap:6px;margin-bottom:6px}' +
+    '.br-app .br-tabs{display:flex;gap:14px}' +
+    '.br-app .br-tabs a{opacity:.55;cursor:pointer;padding-bottom:2px}' +
+    '.br-app .br-tabs a.br-on{opacity:1;border-bottom:2px solid #f80}' +
     '.br-app button{all:unset;box-sizing:border-box;flex:1;min-width:0;min-height:44px;padding:4px 10px;border-radius:8px;text-align:center;font-size:14px;font-weight:600;cursor:pointer;background:rgba(255,255,255,.12)}' +
     '.br-app button:hover{background:rgba(255,255,255,.24)}' +
     '.br-app button:active{transform:translateY(1px)}' +
@@ -29,8 +32,9 @@ angular.module('beamng.apps')
     '.br-app button.br-picked{box-shadow:inset 0 0 0 2px #ff6600}' +
     '.br-app button.br-del{flex:none;min-width:44px}' +
     '.br-app .br-opt{display:flex;align-items:center;gap:6px;margin:4px 0 8px;font-size:13px;cursor:pointer}' +
+    '.br-app .br-opt input{width:18px;height:18px;margin:0;accent-color:#f80}' +
     '.br-app small{opacity:.6;font-weight:400;white-space:nowrap}' +
-    '.br-app input{all:unset;box-sizing:border-box;width:100%;min-height:44px;padding:8px 10px;border-radius:8px;background:rgba(255,255,255,.12);font-size:16px;cursor:text}' +
+    '.br-app input[type=text]{all:unset;box-sizing:border-box;width:100%;min-height:44px;padding:8px 10px;border-radius:8px;background:rgba(255,255,255,.12);font-size:16px;cursor:text}' +
     // (driving: all of it fades out; in a race the clock stays, without the box)
     '.br-app,.br-app .br-page>*{transition:opacity .5s,background-color .5s}' +
     '.br-app.br-fast,.br-app.br-fast .br-page>*{transition-duration:2s}' +
@@ -69,17 +73,17 @@ angular.module('beamng.apps')
         '</div>' +
 
         '<div class="br-page" ng-if="view === \'routes\'">' +
-          '<div class="br-status">Routes</div>' +
+          '<div class="br-tabs"><a ng-repeat="t in tabs" ng-class="{\'br-on\': tab === t[0]}" ng-click="setTab(t[0])">{{ t[1] }}</a></div>' +
           '<div class="br-list">' +
-            '<div class="br-status" ng-if="!s.routes.length">no routes yet</div>' +
-            '<div class="br-row" ng-repeat="r in s.routes">' +
+            '<div class="br-status" ng-if="!(s.routes | filter:inTab).length">no routes here yet</div>' +
+            '<div class="br-row" ng-repeat="r in s.routes | filter:inTab">' +
               '<button class="br-name" ng-class="{\'br-picked\': r.name === s.selected}" ng-click="pick(r.name)" ng-disabled="r.old" title="{{ r.cps }} checkpoints, by {{ r.by }}">' +
                 '<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">{{ r.name }}</span>' +
                 '<small ng-if="!r.old">{{ r.dist ? (r.dist / 1000).toFixed(1) + \' km · \' : \'\' }}{{ r.best ? fmt(r.best.t) + \' \' + r.best.by : \'no time yet\' }}</small>' +
                 '<small ng-if="r.old">old: save it again</small>' +
               '</button>' +
               '<button class="br-del" ng-click="ui(\'replay\', r.name)" ng-disabled="r.old || !r.best || s.race || s.replay || held()" title="replay the record run: script AI drives it in the record\'s car (everyone watching, with the option below)">▶</button>' +
-              '<button class="br-del" ng-class="{\'br-red\': sure === r.name}" ng-click="del(r.name)">{{ sure === r.name ? \'Delete?\' : \'✕\' }}</button>' +
+              '<button class="br-del" ng-if="!r.kind" ng-class="{\'br-red\': sure === r.name}" ng-click="del(r.name)">{{ sure === r.name ? \'Delete?\' : \'✕\' }}</button>' +
             '</div>' +
           '</div>' +
           '<label class="br-opt"><input type="checkbox" ng-checked="s.everyone" ng-click="ui(\'everyone\')"> Replays for everyone</label>' +
@@ -110,7 +114,14 @@ angular.module('beamng.apps')
       scope.ui = lua
       // (while typing, the keys must not drive the car)
       scope.typing = function (on) { bngApi.engineLua('setCEFTyping(' + !!on + ')') }
+      // the routes menu's tabs: the players' own routes, and the shipped ones by kind (presets.json)
+      scope.tabs = [['user', 'Custom'], ['road', 'Road races'], ['scenic', 'Scenic']]
+      scope.tab = 'user'
+      scope.inTab = function (r) { return (r.kind || 'user') === scope.tab }
+      scope.setTab = function (t) { scope.tab = t }     // (not tab = t in the template: ng-if's own scope would keep it)
       scope.open = function (view) {
+        var r = view === 'routes' && named(scope.s.selected)
+        if (r) scope.tab = r.kind || 'user'                // (the picked route's tab)
         scope.view = view
         scope.sure = null
         if (view !== 'save') scope.typing(false)

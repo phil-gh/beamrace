@@ -36,3 +36,8 @@ Short record of the work so far (Dec 2026).
     run past the finish up to Stop.
 18. **Replay:** a route's record run driven again by script AI, in the record's car, from the UI (▶) or `/race replay`;
     optionally for everyone, who are brought there and watch from the driven car.
+19. **Shipped routes:** `server/presets.json` (built by `tools/presets/build.py` from OpenStreetMap, checked against
+    OSRM): ten road races and three scenic routes, tabs in the routes menu, never deleted. Courses the GPS cannot
+    drive raced by the gates alone; the next two checkpoints drawn as yellow gates; the GPS given 10 stops at a time,
+    so shipped routes take 64 points. Nordschleife AI lap in game: works up to BeamNG.Earth's bridge steps, hence
+    bridge to gantry beside the full lap.

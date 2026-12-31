@@ -27,5 +27,7 @@ try {
   }
 } finally { $z.Dispose() }
 
-Copy-Item (Join-Path $PSScriptRoot 'server\main.lua') (Join-Path $res 'Server\BeamRace\main.lua') -Force
-Write-Host "installed: $zip, $(Join-Path $res 'Server\BeamRace\main.lua')"
+foreach ($f in 'main.lua', 'presets.json') {
+  Copy-Item (Join-Path $PSScriptRoot "server\$f") (Join-Path $res "Server\BeamRace\$f") -Force
+}
+Write-Host "installed: $zip, $(Join-Path $res 'Server\BeamRace') (main.lua, presets.json)"

@@ -6,6 +6,7 @@ local DATA = DIR .. '/data.json'
 local CHUNK = 16000              -- bytes of ghost data per message (the client's too)
 local GHOST_MAX_BYTES = 3000000  -- box track + real-car recording (~1.2 KB a second): ~35 min
 local MAX_POINTS = 11            -- BeamNG.Earth's GPS takes 11 stops at most
+local MAX_GATES = 64             -- a shipped route (the client gives the GPS its next stops, a window at a time)
 local R = 25                     -- m: the client's checkpoint radius
 local SPAWN_MAX = 200            -- m: the spawn point at most this far from the start line
 local LOAD_MAX = 30              -- s: the countdown starts then, ready or not
@@ -84,7 +85,7 @@ local function stateMsg()
     local v2 = r.v == 2
     routes[#routes + 1] = { name = name, rev = r.rev, by = r.by, cps = #r.points - 3, dist = r.dist, old = not v2,
       spawn = v2 and r.points[1] or nil, start = v2 and r.points[2] or nil,
-      best = r.best and { by = r.best.by, t = r.best.t } }
+      best = r.best and { by = r.best.by, t = r.best.t }, kind = r.kind }
   end
   table.sort(routes, function(a, b) return a.name < b.name end)
   local race
@@ -128,7 +129,8 @@ local function lineUp(name, r, by)
     order[i], order[j] = order[j], order[i]
   end
   local data, n, meta = ghostData(name, r)
-  local load = { id = starts, name = name, rev = r.rev, points = r.points, best = r.best and r.best.t, ghost = meta }
+  local load = { id = starts, name = name, rev = r.rev, points = r.points, best = r.best and r.best.t, ghost = meta,
+    gps = r.gps }
   for slot, pid in ipairs(order) do
     -- (not one still loading the mods, or without them: it would hold everyone for LOAD_MAX)
     active.waiting[pid] = up[pid]
@@ -146,7 +148,7 @@ local function replayRun(pid, name, r, all)
   local data, n, meta = ghostData(name, r)
   if not data then return say(pid, name .. ' has no record run to replay') end
   local me = MP.GetPlayerName(pid)
-  local msg, slot = { name = name, points = r.points, ghost = meta, driver = me, all = all }, 1
+  local msg, slot = { name = name, points = r.points, ghost = meta, driver = me, all = all, gps = r.gps }, 1
   for p in pairs(all and MP.GetPlayers() or { [pid] = me }) do
     msg.drive = p == pid
     if not msg.drive then slot = slot + 1 end
@@ -235,6 +237,8 @@ local function command(pid, cmd, arg)
         if i > 10 then break end
         say(pid, string.format('%d. %s  %s', i, fmt(e.t), e.name))
       end
+    elseif cmd == 'delete' and r.kind then
+      say(pid, name .. ' ships with BeamRace: it cannot be deleted')
     elseif cmd == 'delete' then
       if active and active.name == name then endRace('the race on ' .. name .. ' ended: its route was deleted') end
       db.routes[name] = nil
@@ -270,6 +274,9 @@ end
 -- a route from a player's GPS (after /race save)
 local function onRoute(pid, d)
   if not (d and validName(d.name) and type(d.points) == 'table') then return end
+  if db.routes[d.name] and db.routes[d.name].kind then
+    return say(pid, d.name .. ' ships with BeamRace: save yours under another name')
+  end
   local pts = d.points
   if #pts < 3 or #pts > MAX_POINTS then
     return say(pid, string.format('a route has 3 to %d stops (spawn point, start line, checkpoints, finish)', MAX_POINTS))
@@ -301,7 +308,7 @@ end
 -- a player's run in the race on: left the start (cp 0), passed checkpoint cp, or gave up (cp -1); only from this
 -- start (id): one still on its way from the start before must not land in the new standings
 local function onProgress(pid, d)
-  if not (active and d and d.id == active.id and d.route == active.name and d.rev == active.rev and num(d.cp, -1, MAX_POINTS)
+  if not (active and d and d.id == active.id and d.route == active.name and d.rev == active.rev and num(d.cp, -1, MAX_GATES)
           and num(d.t, 0, 86400)) then return end
   local who = MP.GetPlayerName(pid)
   local e = active.runs[who] or {}
@@ -414,6 +421,19 @@ if db.timing ~= TIMING then                           -- (the routes stay)
   end
   db.timing = TIMING
   save()
+end
+-- the routes shipped beside this file (presets.json): added if missing, never deleted nor overwritten (kind set)
+do
+  local p, added = decode(readFile(DIR .. '/presets.json')), false
+  for name, r in pairs(p and type(p.routes) == 'table' and p.routes or {}) do
+    if not db.routes[name] and validName(name) and type(r.points) == 'table'
+        and #r.points >= 3 and #r.points <= MAX_GATES then
+      db.routes[name] = { v = 2, by = 'BeamRace', rev = 1, points = r.points, dist = r.dist, gps = r.gps, times = {},
+        kind = r.kind == 'scenic' and 'scenic' or 'road' }    -- (the routes menu's tab; the players' own: none)
+      added = true
+    end
+  end
+  if added then save() end
 end
 math.randomseed(os.time())
 MP.RegisterEvent('onChatMessage', 'BR_onChat')

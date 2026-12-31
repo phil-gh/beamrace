@@ -12,5 +12,5 @@ pgrep -x BeamMP-Server > /dev/null && { echo "the server is running: stop it fir
 rm -f "$res/Client/beamrace.zip"
 (cd "$src/client" && zip -qrX "$res/Client/beamrace.zip" lua scripts ui)
 mkdir -p "$res/Server/BeamRace"
-cp "$src/server/main.lua" "$res/Server/BeamRace/main.lua"
-echo "installed: $res/Client/beamrace.zip, $res/Server/BeamRace/main.lua"
+cp "$src/server/main.lua" "$src/server/presets.json" "$res/Server/BeamRace/"
+echo "installed: $res/Client/beamrace.zip, $res/Server/BeamRace/main.lua, presets.json"

@@ -73,7 +73,9 @@ local function loadServer()
   }
   env.Util = { JsonEncode = jsonEncode, JsonDecode = jsonDecode }
   env.FS = { CreateDirectory = function(d) FS:directoryCreate(DATA .. d, true) end }
-  env.io = { open = function(path, mode) return io.open(DATA .. path, mode) end }
+  env.io = { open = function(path, mode)       -- (the shipped presets from the linked plugin folder, the rest our store)
+    return io.open(path:match('/presets%.json$') and '/beamraceServer/presets.json' or DATA .. path, mode)
+  end }
   env.os = {
     time = os.time,
     remove = function(path) return FS:removeFile(DATA .. path) end,
