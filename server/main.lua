@@ -435,17 +435,18 @@ if db.timing ~= TIMING then                           -- (the routes stay)
   db.timing = TIMING
   save()
 end
+local moved = false
 for name, r in pairs(db.routes) do                    -- (from before the scoreboard: the record its first run)
   if not r.top then
-    r.top = {}
+    r.top, moved = {}, true
     if r.best then
       r.seq, r.top[1] = 1, { id = 1, by = r.best.by, t = r.best.t, splits = r.best.splits,
         date = r.times[r.best.by] and r.times[r.best.by].date }
       os.rename(ghostPath(name), ghostPath(name, 1))
     end
-    save()
   end
 end
+if moved then save() end
 -- the routes shipped beside this file (presets.json): added if missing, never deleted nor overwritten (kind set)
 do
   local p, added = decode(readFile(DIR .. '/presets.json')), false
