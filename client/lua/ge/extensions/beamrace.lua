@@ -46,7 +46,7 @@ local registered = false
 local server = {}        -- the server's last brcState: { routes, race }
 local selected = nil     -- the route the app's Start button means: ours, till someone's start moves everyone to theirs
 local lasts, finished = {}, nil   -- our last time per route { rev, t }; this start's finish time
-local tail = nil         -- after a record finish: { route, rev, t, left } till its ghost goes up with TAIL s more
+local tail = nil         -- after a record finish: { route, rev, t } till its ghost goes up with TAIL s more
 local clock = 0          -- s of sim time (the ghost car's packet clock)
 local banner = nil       -- the big text mid screen: { text, left (s), scale, diff (s to the ghost), by }
 -- real-car recording: BeamMP's latest position packet of our car, our inputs, the run's samples
@@ -613,7 +613,7 @@ local function finish()
   -- start right away, and again with the run past the finish (TAIL)
   if not route.best or t < route.best then
     route.best = t
-    tail = { route = route.name, rev = route.rev, t = t, left = TAIL }
+    tail = { route = route.name, rev = route.rev, t = t }
     sendGhost(tail)
   end
   flash('Finish! ' .. fmt(t), 4, 4, vsGhost(#splits, t))
@@ -710,10 +710,7 @@ function M.onUpdate(dtReal, dtSim)
     end
     while #carS * CAR_DT <= t and #carS <= CAR_MAX do carSample(a, p) end
   end
-  if tail then
-    tail.left = tail.left - dtSim
-    if tail.left <= 0 then endTail() end
-  end
+  if tail and t - tail.t >= TAIL then endTail() end
   if state == 'running' then
     driven = driven + dist(p0.lat, p0.lon, p.lat, p.lon)
     if nextCp == #pts then
