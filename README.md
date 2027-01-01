@@ -64,6 +64,9 @@ and for the route clicked its map, description, length and scoreboard (the 5 bes
 each run with **▶** to replay it (below; **Replays for everyone** makes it a replay everyone watches). **Pick** makes it
 the route of the app's big **Start** button, **START** races it at once, **Teleport** goes to its spawn point; your own
 routes are described (500 characters; only their creator) and deleted (click twice) there, the shipped ones are fixed.
+**Export** copies one of your server's own routes (not a shipped one) to the clipboard as a string (`BR1:…`: stops,
+map line, length, description; no times), and **Import from clipboard** saves such a string after showing what it holds,
+under a free name (`name-2`, …) as yours.
 ✕ or Esc closes it, so do a start, a replay and driving off. The map is BeamNG.Earth's world map; the line is the road
 the GPS planned when the route was saved (a route saved before that: its stops joined straight, until saved again).
 The main view shows your clock, last time and the record, and during a race the standings and **End race**. Someone's

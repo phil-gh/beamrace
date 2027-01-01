@@ -82,6 +82,33 @@ f:write(enc({ routes = { ['ring-x'] = { points = RING, dist = 1500, gps = false 
 f:close()
 dofile(SRC .. '/server/main.lua')
 
+-- (the game's mime: base64)
+local ABC = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
+local function b64(s)
+  local out = {}
+  for i = 1, #s, 3 do
+    local a, b, c = s:byte(i, i + 2)
+    local n = a * 65536 + (b or 0) * 256 + (c or 0)
+    for k = 0, 3 do
+      local v = math.floor(n / 64 ^ (3 - k)) % 64
+      out[#out + 1] = (k > (c and 3 or b and 2 or 1)) and '=' or ABC:sub(v + 1, v + 1)
+    end
+  end
+  return table.concat(out)
+end
+local function unb64(s)
+  local out, n, bits = {}, 0, 0
+  for ch in s:gmatch('[%w+/]') do
+    n, bits = n * 64 + ABC:find(ch, 1, true) - 1, bits + 6
+    if bits >= 8 then
+      bits = bits - 8
+      out[#out + 1] = string.char(math.floor(n / 2 ^ bits))
+      n = n % 2 ^ bits
+    end
+  end
+  return table.concat(out)
+end
+
 -- a fake player: its own copy of the client mod, of beamngEarth_api and of BeamMP's client side
 local function newClient(pid, name, lat, lon)
   local c = { pid = pid, name = name, lat = lat, lon = lon, hdg = 0, speed = 0, handlers = {}, chat = {}, msgs = {},
@@ -131,6 +158,9 @@ local function newClient(pid, name, lat, lon)
   env.vec3 = function(x, y, z) return { x, y, z } end
   env.Point2F, env.ColorF, env.ColorI, env.String = env.vec3, env.vec3, env.vec3, tostring
   env.guihooks = { trigger = function(n, d) c.ui[n] = d end }
+  env.mime = { b64 = b64, unb64 = unb64 }
+  env.ui_imgui.SetClipboardText = function(s) c.clip = s end
+  env.ui_imgui.GetClipboardText = function() return c.clip end
   -- BeamMP's client, as far as the ghost car uses it
   env.be = { getPlayerVehicleID = function() return c.inVeh or 1 end,
     queueObjectFastLua = function(_, id, s) c.fast[#c.fast + 1], c.fastTo[#c.fastTo + 1] = s, id end,
@@ -778,6 +808,47 @@ do
   alice.gpsState = gpsStops({ S, A, B, A })
   alice.M.ui('save', 'desc-1')
   check(#info(alice, 'desc-1').desc == 1000 and #routes()['desc-1'].top == 0, 'saved again: the description kept')
+
+  -- export to the clipboard, import it again
+  alice.env.TriggerServerEvent('brcLine', enc({ name = 'desc-1', line = { A, B, A } }))
+  alice.M.ui('desc', { name = 'desc-1', desc = 'a "loop"\nfast' })
+  alice.M.ui('export', 'desc-1')
+  check(alice.clip and alice.clip:find('^BR1:[%w+/=]+$') and alice.ui.BeamRaceShare.copied == 'desc-1',
+    'export: a BR1: string on the clipboard')
+  alice.clip = nil
+  alice.M.ui('export', 'ring-x')
+  check(alice.clip == nil, 'a shipped route is not exported')
+  alice.M.ui('export', 'desc-1')
+  friend.clip = '  ' .. alice.clip:sub(1, 40) .. '\r\n' .. alice.clip:sub(41) .. '\n'
+  friend.M.ui('paste')
+  local p = friend.ui.BeamRaceShare
+  check(p.name == 'desc-1' and p.cps == #routes()['desc-1'].points - 3, 'paste: what it holds, wrapped lines or not')
+  check(not routes()['desc-1-2'], 'nothing saved before Import')
+  friend.M.ui('import')
+  local a, b = routes()['desc-1'], routes()['desc-1-2']
+  check(b and b.by == friend.name and a.by == alice.name, 'imported under a free name, as the importer\'s')
+  local same = b and #a.points == #b.points and #a.line == #b.line
+  for i, pt in ipairs(same and a.points or {}) do
+    same = same and math.abs(pt[1] - b.points[i][1]) < 1e-5 and math.abs(pt[2] - b.points[i][2]) < 1e-5
+  end
+  check(same and b.desc == a.desc and b.dist == (a.dist and math.floor(a.dist)) and #b.top == 0, 'the same course, no times')
+  friend.M.ui('paste')
+  friend.M.ui('import')
+  check(routes()['desc-1-3'], 'again: the next free name')
+  for _, bad in ipairs({ '', 'hello', 'BR1:', 'BR1:!!!!', 'BR1:' .. b64('[1]'), 'BR1:' .. b64('{"n":"x","p":"??"}') }) do
+    friend.clip = bad
+    friend.M.ui('paste')
+    check(friend.ui.BeamRaceShare.error, 'not a route: ' .. bad)
+  end
+  local before = 0
+  for _ in pairs(routes()) do before = before + 1 end
+  friend.M.ui('import')
+  friend.env.TriggerServerEvent('brcImport', enc({ name = '../x', points = a.points }))
+  friend.env.TriggerServerEvent('brcImport', enc({ name = 'far', points = { { 99, 0 }, { 0, 0 }, { 1, 1 } } }))
+  local after = 0
+  for _ in pairs(routes()) do after = after + 1 end
+  check(after == before, 'the server checks an import as a save')
+  for _, n in ipairs({ 'desc-1-2', 'desc-1-3' }) do alice.env.TriggerServerEvent('brcCmd', enc({ c = 'delete', a = n })) end
 
   -- the map's tiles: BeamNG.Earth's world map
   check(next(alice.M.tiles({ { 3, 4, 2 } })) == nil, 'no BeamNG.Earth map: no tiles')

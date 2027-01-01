@@ -262,6 +262,12 @@ local function command(pid, cmd, arg)
     broadcast(pid)
   elseif cmd == 'info' then                          -- (the app's route overview)
     sendInfo(pid, name)
+  elseif cmd == 'export' then                        -- (the app's Export: the client makes the string)
+    local r = db.routes[name]
+    if r and not r.kind and r.v == 2 then
+      MP.TriggerClientEvent(pid, 'brcExport', encode({ name = name, points = r.points, line = r.line, dist = r.dist,
+        desc = r.desc }))
+    end
   elseif cmd == 'list' then
     local names = {}
     for n in pairs(db.routes) do names[#names + 1] = n end
@@ -358,6 +364,21 @@ local function onRoute(pid, d)
   save()
   say(-1, (old and 'replaced: ' or 'new route: ') .. describe(d.name, db.routes[d.name]) .. '  (/race ' .. d.name .. ')')
   broadcast()
+  return true
+end
+
+-- a route from another player's export string: checked as a saved one is; never over an existing route (its times)
+local function onImport(pid, d)
+  if not (d and validName(d.name)) then return end
+  local base = d.name:lower()
+  local name, i = base, 1
+  while db.routes[name] do
+    i = i + 1
+    name = base:sub(1, 23 - #tostring(i)) .. '-' .. i
+  end
+  if not onRoute(pid, { name = name, points = d.points, dist = d.dist }) then return end
+  if d.desc then onDesc(pid, { name = name, desc = d.desc }) end
+  if d.line then onLine(pid, { name = name, line = d.line }) end
 end
 
 -- a player's run in the race on: left the start (cp 0), passed checkpoint cp, or gave up (cp -1); only from this
@@ -446,6 +467,7 @@ function BR_onCmd(pid, data)                         -- (the UI app: { c = comma
     if d and type(d.c) == 'string' then command(p, d.c:lower(), type(d.a) == 'string' and d.a or '') end
   end, pid, data)
 end
+function BR_onImport(pid, data) guard(onImport, pid, data) end
 function BR_onDesc(pid, data) guard(onDesc, pid, data) end
 function BR_onLine(pid, data) guard(onLine, pid, data) end
 function BR_onReady(pid, data) up[pid] = true guard(onReady, pid, data) end
@@ -528,6 +550,7 @@ MP.RegisterEvent('brcCmd', 'BR_onCmd')
 MP.RegisterEvent('brcReady', 'BR_onReady')
 MP.RegisterEvent('brcTick', 'BR_onTick')
 MP.RegisterEvent('brcDesc', 'BR_onDesc')
+MP.RegisterEvent('brcImport', 'BR_onImport')
 MP.RegisterEvent('brcLine', 'BR_onLine')
 MP.CreateEventTimer('brcTick', 500)
 local n = 0
