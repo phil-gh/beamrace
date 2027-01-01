@@ -243,7 +243,9 @@ local function readShare()             -- the clipboard's route, or nil
 end
 
 -- the app's buttons: info NAME, desc { name, desc }, refresh, select NAME, ghost (cycle car / box / off), teleport NAME, save NAME, start NAME, delete NAME, stop,
--- export NAME, paste (read an exported route off the clipboard), import (save the one pasted)
+-- export NAME, paste (read an exported route off the clipboard), import (save the one pasted),
+-- generate { km, loop, main } (a new route round the car, as the GPS route)
+local generate           -- (below, with the route generator)
 function M.ui(cmd, arg)
   if cmd == 'refresh' then
     pushUi()
@@ -273,6 +275,8 @@ function M.ui(cmd, arg)
   elseif cmd == 'replay' then
     if state ~= 'idle' and state ~= 'done' or replay then return msg('BeamRace: a replay when no race or replay is on') end
     send('brcCmd', { c = replayAll and 'replayall' or 'replay', a = tostring(arg or '') })
+  elseif cmd == 'generate' then
+    generate(type(arg) == 'table' and arg or {})
   elseif cmd == 'teleport' then             -- to the route's spawn point, then facing its start line (onUpdate)
     if state == 'loading' or state == 'countdown' then return end      -- (held on the grid)
     local r, a = nil, api()
@@ -655,16 +659,19 @@ local STOPS = 'stop 1 the spawn point, stop 2 the start line, more stops checkpo
 -- every stop in order (a map-stops route is planned to its next stop only: onSave has the whole one planned)
 local lineJob = nil      -- { name, stops = { { lat, lon }... } from the start line, left (s), wait }
 local LINE_MAX = 400     -- points (the server's)
+local function segDist(a, b, p)          -- m from p to the segment a - b
+  local bx, by = enu(a[1], a[2], b[1], b[2])
+  local x, y = enu(a[1], a[2], p[1], p[2])
+  local k = math.max(0, math.min(1, (x * bx + y * by) / math.max(bx * bx + by * by, 1e-9)))
+  return math.sqrt((x - k * bx) ^ 2 + (y - k * by) ^ 2)
+end
 local function thin(pl, tol)             -- Douglas-Peucker: the points farther than tol m off the line kept
   local keep, todo = { [1] = true, [#pl] = true }, { { 1, #pl } }
   while #todo > 0 do
     local s = table.remove(todo)
-    local a, b, far, at = pl[s[1]], pl[s[2]], tol, nil
-    local bx, by = enu(a[1], a[2], b[1], b[2])
+    local far, at = tol, nil
     for i = s[1] + 1, s[2] - 1 do
-      local x, y = enu(a[1], a[2], pl[i][1], pl[i][2])
-      local k = math.max(0, math.min(1, (x * bx + y * by) / math.max(bx * bx + by * by, 1e-9)))
-      local d = math.sqrt((x - k * bx) ^ 2 + (y - k * by) ^ 2)
+      local d = segDist(pl[s[1]], pl[s[2]], pl[i])
       if d > far then far, at = d, i end
     end
     if at then keep[at] = true todo[#todo + 1], todo[#todo + 2] = { s[1], at }, { at, s[2] } end
@@ -673,20 +680,23 @@ local function thin(pl, tol)             -- Douglas-Peucker: the points farther 
   for i = 1, #pl do if keep[i] then out[#out + 1] = pl[i] end end
   return out
 end
-local function roadLine(pl, stops)       -- the part of pl through the stops in order, or nil
-  local from, i, first = 1, 1, nil
+-- the part of pl through the stops in order, from the first to the last, or nil (by the segments: the GPS's line has a
+-- point every 100 m or so on a straight, a stop may lie between two)
+local function roadLine(pl, stops)
+  local from, first = 2, nil
   for _, st in ipairs(stops) do
     local best, bd = nil, 60
     for k = from, #pl do
-      local d = dist(pl[k][1], pl[k][2], st[1], st[2])
+      local d = segDist(pl[k - 1], pl[k], st)
       if d < bd then best, bd = k, d elseif best and d > 120 then break end   -- (the first pass, not a later lap's)
     end
     if not best then return end
     from, first = best, first or best
   end
-  local cut = {}
-  for k = first, from do cut[#cut + 1] = { pl[k][1], pl[k][2] } end
-  if #cut < 2 then return end
+  local a, b = stops[1], stops[#stops]
+  local cut = { { a[1], a[2] } }
+  for k = first, from - 1 do cut[#cut + 1] = { pl[k][1], pl[k][2] } end
+  cut[#cut + 1] = { b[1], b[2] }
   local tol, out = 4, nil
   repeat out, tol = thin(cut, tol), tol * 2 until #out <= LINE_MAX
   return out
@@ -704,14 +714,19 @@ local function lineStep(a, dtReal)
   send('brcLine', { name = j.name, line = line, dist = r.dist })
 end
 
+local draft = nil        -- the route generated last: { points (STOPS), line, len }, while it is the GPS's
 local function onSave(name)            -- a route from the GPS's stops (STOPS)
   local a = api()
   local gp = a and a.ready() and a.gps()
   if not a then return msg('BeamRace: BeamNG.Earth is not ready') end
   if not gp then return msg('BeamRace: plan the route on the BeamNG.Earth map first: ' .. STOPS, 10) end
-  local pts = {}
-  for _, w in ipairs(gp.waypoints or {}) do pts[#pts + 1] = { w.lat, w.lon } end
-  pts[#pts + 1] = { gp.lat, gp.lon }
+  local pts, f = {}, draft and draft.points[#draft.points]
+  if f and dist(gp.lat, gp.lon, f[1], f[2]) < 1 then
+    pts = draft.points                 -- (the GPS drops a stop it passed: an A to B's spawn point, the car's place, at once)
+  else
+    for _, w in ipairs(gp.waypoints or {}) do pts[#pts + 1] = { w.lat, w.lon } end
+    pts[#pts + 1] = { gp.lat, gp.lon }
+  end
   if #pts < 3 then return msg('BeamRace: a route needs 3 stops at least: ' .. STOPS, 10) end
   local r = a.gpsRoute and a.gpsRoute()
   selected = name
@@ -725,6 +740,208 @@ local function onSave(name)            -- a route from the GPS's stops (STOPS)
   lineJob = { name = name, stops = stops, left = 30, wait = 1 }
 end
 
+-- generated routes (the app's Generate tab): random stops round the car, planned by BeamNG.Earth's GPS (OSRM). A plan
+-- is kept when its road is about the asked length, never runs over itself (a dead end driven out and back), a circuit
+-- comes back through its start line the right way, and (main roads) it runs mostly on numbered roads; else the next
+-- try, and after GEN_PLANS the closest one. A try plans rough stops in a random direction (again at the distance the
+-- road's length asks for, up to GEN_RESCALE times: roads round a canyon are 3 times the straight line), then the
+-- route's own stops on that road (STOPS: spawn point the car, start line, checkpoints, finish): the GPS route.
+local GEN_PLANS = 16     -- plans per click (each a request to the routing service BeamNG.Earth uses: fair use)
+local GEN_RESCALE = 2
+local GEN_TOL = 0.2      -- the road may be this much longer or shorter than asked
+local GEN_TWICE = 0.03   -- this share of the road may run beside another part of it (a junction, a hairpin)
+local GEN_MAIN = 0.7     -- main roads: this share of the road numbered (a ref: B 27, SS38, US 180) (calibration knob)
+local GEN_SPAWN = 80     -- m of road from the spawn point (the car; a circuit's loop) to the start line (grid for 8 cars)
+local GEN_CPS = 8        -- checkpoints at most (the server takes 11 stops)
+local GEN_WAIT = 20      -- s a plan may take
+local gen = nil          -- under way: { km, loop, main, try, plans, again, brg, turn (circle right 1, left -1), scale, rough,
+                         -- last (road length), t, lat, lon, hdg, best }
+
+local function pushDraft(text)
+  local gh = g('guihooks')
+  if not gh then return end
+  local pts = draft and draft.points or {}
+  gh.trigger('BeamRaceDraft', { busy = gen ~= nil, text = text, line = draft and draft.line,
+    stops = { unpack(pts, 2) }, dist = draft and draft.len, cps = math.max(0, #pts - 3) })
+end
+local function lengths(pl)
+  local cum = { 0 }
+  for i = 2, #pl do cum[i] = cum[i - 1] + dist(pl[i - 1][1], pl[i - 1][2], pl[i][1], pl[i][2]) end
+  return cum
+end
+local function pointAt(pl, cum, s)
+  for i = 2, #pl do
+    if cum[i] >= s then
+      local k = (s - cum[i - 1]) / math.max(cum[i] - cum[i - 1], 1e-9)
+      return { pl[i - 1][1] + k * (pl[i][1] - pl[i - 1][1]), pl[i - 1][2] + k * (pl[i][2] - pl[i - 1][2]) }
+    end
+  end
+  return { pl[#pl][1], pl[#pl][2] }
+end
+local function offset(lat, lon, brg, m)   -- m away toward brg (degrees from north)
+  local b = math.rad(brg)
+  return { lat = lat + m * math.cos(b) / 111320, lon = lon + m * math.sin(b) / (111320 * math.cos(math.rad(lat))) }
+end
+local function genStops(pl, o)            -- the route's stops along a rough plan's road
+  local cum = lengths(pl)
+  local L = cum[#cum]
+  -- a circuit from a side street comes back the way it went out: its spawn point and start line where the loop begins
+  -- (else its finish was crossed the wrong way)
+  local at = 0
+  while o.loop and at < L / 4 do
+    local p, q = pointAt(pl, cum, at), pointAt(pl, cum, L - at)
+    if dist(p[1], p[2], q[1], q[2]) > 20 then break end
+    at = at + 10
+  end
+  local len = L - 2 * at - GEN_SPAWN      -- (start line .. the loop's end, or the destination)
+  if len < GEN_SPAWN * 3 then return end
+  local st, n = pointAt(pl, cum, at + GEN_SPAWN), math.max(2, math.min(GEN_CPS, math.floor(o.km)))
+  local pts = { pointAt(pl, cum, at), st }
+  for k = 1, n do pts[#pts + 1] = pointAt(pl, cum, at + GEN_SPAWN + k * len / (n + 1)) end
+  pts[#pts + 1] = o.loop and { st[1], st[2] } or { pl[#pl][1], pl[#pl][2] }
+  return pts
+end
+-- how far a plan is off (0: it fits) and why, for its road line start .. finish and the GPS route r (steps: main roads)
+local function genCheck(line, r, o)
+  local cum = lengths(line)
+  local L = cum[#cum]
+  local off = math.abs(L / (o.km * 1000) - 1)
+  -- over itself: the road sampled every 25 m, a sample within 20 m of one over 300 m of road away (a circuit's
+  -- start and finish excepted)
+  local C, cells, smp, twice = 25, {}, {}, 0
+  for s = 0, L, C do
+    local p = pointAt(line, cum, s)
+    local x, y = enu(line[1][1], line[1][2], p[1], p[2])
+    local key = math.floor(x / C) .. ',' .. math.floor(y / C)
+    smp[#smp + 1] = { x, y, s }
+    cells[key] = cells[key] or {}
+    table.insert(cells[key], smp[#smp])
+  end
+  for _, q in ipairs(smp) do
+    local cx, cy, hit = math.floor(q[1] / C), math.floor(q[2] / C), false
+    for dx = -1, 1 do
+      for dy = -1, 1 do
+        for _, w in ipairs(cells[(cx + dx) .. ',' .. (cy + dy)] or {}) do
+          local lo, hi = math.min(q[3], w[3]), math.max(q[3], w[3])
+          if hi - lo > 300 and not (o.loop and lo < 300 and hi > L - 300)
+            and (w[1] - q[1]) ^ 2 + (w[2] - q[2]) ^ 2 < 400 then hit = true end
+        end
+      end
+    end
+    if hit then twice = twice + 1 end
+  end
+  twice = twice / #smp
+  local wrong = false                     -- (a circuit: through its start line the way it left it)
+  if o.loop then
+    local a, b = pointAt(line, cum, 50), pointAt(line, cum, L - 50)
+    local x1, y1 = enu(line[1][1], line[1][2], a[1], a[2])
+    local x2, y2 = enu(b[1], b[2], line[#line][1], line[#line][2])
+    wrong = x1 * x2 + y1 * y2 <= 0
+  end
+  local main, on, all = 1, 0, 0           -- (an older BeamNG.Earth gives no steps: not checked)
+  if o.main and type(r.steps) == 'table' then
+    for _, st in ipairs(r.steps) do
+      local d = tonumber(st.distance) or 0
+      all = all + d
+      if type(st.ref) == 'string' and st.ref ~= '' then on = on + d end
+    end
+    main = all > 0 and on / all or 0
+  end
+  local score = math.max(0, off - GEN_TOL) + math.max(0, twice - GEN_TWICE) * 5 + (wrong and 1 or 0)
+    + math.max(0, GEN_MAIN - main)
+  local why = off > GEN_TOL and string.format('%.1f km', L / 1000) or twice > GEN_TWICE and 'runs over itself'
+    or wrong and 'comes back the wrong way' or main < GEN_MAIN and 'too few main roads' or nil
+  return score, why, L
+end
+M._gen = { check = genCheck, stops = genStops }   -- (test.lua)
+
+local function genPlan(a, pts)
+  gen.t, gen.plans = 0, gen.plans + 1
+  a.gpsSetRoute(pts)                      -- (refused: no route comes, the next try)
+end
+local function genTry(a, again)           -- rough stops from the car: a new random direction, or again farther / nearer
+  local o, m = gen, gen.km * 1000 * gen.scale
+  o.rough, o.again = true, again and o.again + 1 or 0
+  if not again then
+    o.try = o.try + 1
+    -- (ahead: a destination behind turned the car round first; a circuit's circle to the left or right)
+    o.brg = o.hdg + (o.loop and math.random(-30, 30) or math.random(-100, 100))
+    o.turn = math.random() < 0.5 and -1 or 1
+  end
+  local pts
+  if o.loop then         -- (round a circle the car is on, facing along it: back to the car from behind, not through its start)
+    local r = m / 1.3 / (2 * math.pi)
+    local c = offset(o.lat, o.lon, o.brg + 90 * o.turn, r)
+    pts = {}
+    for k = 1, 3 do pts[k] = offset(c.lat, c.lon, o.brg - 90 * o.turn + 90 * k * o.turn, r) end
+    pts[4] = { lat = o.lat, lon = o.lon }
+  else
+    pts = { offset(o.lat, o.lon, o.brg, m / 1.3) }
+  end
+  pushDraft('try ' .. o.try)
+  genPlan(a, pts)
+end
+local function genDone(a, text)
+  local best, last, tries = gen.best, gen.points, gen.try
+  gen = nil
+  if best then
+    draft = best
+    if best.points ~= last then a.gpsSetRoute(best.points) end      -- (an earlier try's: planned again)
+    if best.why then text = 'the closest of ' .. tries .. ' tries (' .. best.why .. ')' end
+  end
+  pushDraft(text)
+end
+local function genStep(a, dtReal)
+  gen.t = gen.t + dtReal
+  if gen.t < 1 then return end            -- (the GPS plans at its next update)
+  local r = a.gpsRoute and a.gpsRoute()
+  if not (r and type(r.points) == 'table' and #r.points > 1 and tonumber(r.dist)) then
+    local gp = a.gps()
+    if gp and gp.planning and gen.t < GEN_WAIT then return end
+    if gen.plans >= GEN_PLANS then return genDone(a, 'no road route here') end
+    return genTry(a)
+  end
+  if gen.rough then
+    local off, same = math.abs(r.dist / (gen.km * 1000) - 1), math.abs(r.dist - (gen.last or -1)) < 50
+    gen.scale, gen.last = math.max(0.1, math.min(3, gen.scale * gen.km * 1000 / r.dist)), r.dist
+    local pts = off <= GEN_TOL and genStops(r.points, gen)
+    if not pts then
+      if gen.plans >= GEN_PLANS then return genDone(a, 'none of that length here: try another length or place') end
+      -- (the same road length again: the stops snapped to the same roads, farther or nearer)
+      return genTry(a, off > GEN_TOL and gen.again < GEN_RESCALE and not same)
+    end
+    gen.rough, gen.points = false, pts
+    return genPlan(a, pts)
+  end
+  local stops = { unpack(gen.points, 2) }
+  local line = roadLine(r.points, stops)
+  if line then
+    local score, why, len = genCheck(line, r, gen)
+    if not gen.best or score < gen.best.score then
+      gen.best = { points = gen.points, line = line, len = len, score = score, why = why }
+    end
+    if score == 0 then return genDone(a, nil) end
+  end
+  if gen.plans >= GEN_PLANS then return genDone(a, not gen.best and 'no road route here' or nil) end
+  genTry(a)
+end
+local function planStep(a, dtReal)       -- (one name for onUpdate: it is at Lua's 60 upvalues)
+  if lineJob then lineStep(a, dtReal) end
+  if gen and a then genStep(a, dtReal) end
+end
+generate = function(o)
+  local a = api()
+  local p = a and a.ready() and a.pose()
+  if gen then return end
+  if held() or state == 'running' or replay then return pushDraft('not during a race or replay') end
+  if not (p and p.heading) then return pushDraft('BeamNG.Earth is not ready (in a car)') end
+  local km = math.max(1, math.min(300, tonumber(o.km) or 10))
+  gen = { km = km, loop = o.loop == true, main = o.main == true, try = 0, plans = 0, scale = 1, lat = p.lat, lon = p.lon,
+    hdg = p.heading }
+  draft = nil
+  genTry(a)
+end
+
 local function onLoad(data)
   local d = jsonDecode(data)
   if type(d) ~= 'table' or type(d.points) ~= 'table' or #d.points < 3 then return end
@@ -732,6 +949,7 @@ local function onLoad(data)
   endReplay(true)
   carDespawn()
   route, state, ghost, ghostIn, face, faceT = d, 'loading', nil, nil, nil, nil
+  if gen then gen = nil pushDraft('stopped: a race started') end   -- (the race's stops are the GPS's now)
   grid = { wait = 0, settled = 0, hold = 0 }
   selected, finished = d.name, nil
   local pts = d.points
@@ -1075,7 +1293,7 @@ function M.onUpdate(dtReal, dtSim)
   hookBeamMP()
   clock = clock + dtSim
   local a = api()
-  if lineJob then lineStep(a, dtReal) end
+  planStep(a, dtReal)
   local p = a and a.ready() and a.pose()
   if not (p and p.camera) then drawBanner(dtReal) end
   if faceT then

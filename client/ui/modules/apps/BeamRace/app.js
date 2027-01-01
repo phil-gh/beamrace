@@ -50,7 +50,7 @@ angular.module('beamng.apps')
     '.br-app textarea{all:unset;box-sizing:border-box;flex:1;min-height:0;width:100%;padding:8px 10px;border-radius:8px;background:rgba(255,255,255,.12);font-size:14px;white-space:pre-wrap;overflow-y:auto;cursor:text}' +
     '.br-app .br-top{display:flex;align-items:center;gap:8px;font-size:14px;font-variant-numeric:tabular-nums;margin-bottom:4px}' +
     '.br-app .br-top button{flex:none;min-width:44px;min-height:36px}' +
-    '.br-app input[type=text]{all:unset;box-sizing:border-box;width:100%;min-height:44px;padding:8px 10px;border-radius:8px;background:rgba(255,255,255,.12);font-size:16px;cursor:text}' +
+    '.br-app input[type=text],.br-app input[type=number]{all:unset;box-sizing:border-box;width:100%;min-height:44px;padding:8px 10px;border-radius:8px;background:rgba(255,255,255,.12);font-size:16px;cursor:text}' +
     // (driving: all of it fades out; in a race the clock stays, without the box)
     '.br-app,.br-app .br-page>*{transition:opacity .5s,background-color .5s}' +
     '.br-app.br-fast,.br-app.br-fast .br-page>*{transition-duration:2s}' +
@@ -101,7 +101,17 @@ angular.module('beamng.apps')
           '<div class="br-app br-over">' +
             '<div class="br-side">' +
               '<div class="br-tabs"><a ng-repeat="t in tabs" ng-class="{\'br-on\': tab === t[0]}" ng-click="setTab(t[0])">{{ t[1] }}</a></div>' +
-              '<div class="br-list">' +
+              '<div class="br-list" ng-if="tab === \'gen\'">' +
+                '<div class="br-row"><button ng-class="{\'br-picked\': !g.loop}" ng-click="g.loop = false">A → B</button>' +
+                  '<button ng-class="{\'br-picked\': g.loop}" ng-click="g.loop = true">Circuit</button></div>' +
+                '<div class="br-status" style="text-align:left">Length (km)</div>' +
+                '<input type="number" min="1" max="300" step="1" ng-model="g.km" ng-focus="typing(true)" ng-blur="typing(false)">' +
+                '<label class="br-opt"><input type="checkbox" ng-model="g.main"> Main roads only</label>' +
+                '<div class="br-buttons"><button class="br-go" ng-click="generate()" ng-disabled="draft.busy || held() || s.race || s.replay">{{ draft.busy ? \'Generating…\' : draft.line ? \'Generate another\' : \'Generate\' }}</button></div>' +
+                '<div class="br-status" style="margin-top:6px">{{ draft.text }}</div>' +
+                '<div style="font-size:12px;opacity:.7;margin-top:6px">Starts at your car (a circuit where its loop begins), the way it faces. The route becomes your GPS route: save it under a name, or generate another.</div>' +
+              '</div>' +
+              '<div class="br-list" ng-if="tab !== \'gen\'">' +
                 '<div class="br-status" ng-if="!(s.routes | filter:inTab).length">no routes here yet</div>' +
                 '<div class="br-row" ng-repeat="r in s.routes | filter:inTab">' +
                   '<button class="br-name" ng-class="{\'br-picked\': r.name === shown}" ng-click="show(r.name)">' +
@@ -114,7 +124,7 @@ angular.module('beamng.apps')
               '<div class="br-status" ng-if="shared.error">{{ shared.error }}</div>' +
               '<div class="br-status" ng-if="shared.copied">{{ shared.copied }} copied to the clipboard</div>' +
               '<div class="br-status" ng-if="shared.name">{{ shared.name }} · {{ shared.km ? shared.km.toFixed(1) + \' km · \' : \'\' }}{{ shared.cps }} CP</div>' +
-              '<div class="br-buttons" style="flex:none">' +
+              '<div class="br-buttons" style="flex:none" ng-if="tab !== \'gen\'">' +
                 '<button ng-if="!shared.name" ng-click="ui(\'paste\')" title="an exported route from the clipboard">Import from clipboard</button>' +
                 '<button ng-if="shared.name" ng-click="shared = {}">Cancel</button>' +
                 '<button class="br-go" ng-if="shared.name" ng-click="ui(\'import\'); setTab(\'user\')">Import</button>' +
@@ -122,7 +132,7 @@ angular.module('beamng.apps')
             '</div>' +
             '<div class="br-main">' +
               '<div class="br-head"><b class="br-cut" style="font-size:20px">{{ d().title || d().name || \'No route\' }}</b>' +
-                '<span style="flex:1"></span><small ng-if="d().name">{{ km(d()) }}{{ d().cps }} CP · by {{ d().by }}</small>' +
+                '<span style="flex:1"></span><small ng-if="d().name || d().cps">{{ km(d()) }}{{ d().cps }} CP<span ng-if="d().by"> · by {{ d().by }}</span></small>' +
                 '<button class="br-x" ng-click="close()" title="close (Esc)">✕</button></div>' +
               '<div class="br-map">' +
                 '<img ng-repeat="t in map.tiles track by t.key" ng-if="t.src" ng-src="{{ t.src }}" ng-style="t.style">' +
@@ -133,7 +143,12 @@ angular.module('beamng.apps')
                 '</svg>' +
                 '<div class="br-credit">Map: EOX IT Services GmbH (maps.eox.at), data © OpenStreetMap contributors and others</div>' +
               '</div>' +
-              '<div class="br-info">' +
+              '<div class="br-buttons" style="flex:none" ng-if="tab === \'gen\' && draft.line && !draft.busy">' +
+                '<input type="text" maxlength="24" placeholder="name (letters, digits, - _)" ng-model="f.name" ng-change="clean()" ng-focus="typing(true)" ng-blur="typing(false)" ng-keydown="$event.which === 13 && saveGen()" style="flex:1;width:auto">' +
+                '<button class="br-go" style="flex:none;min-width:160px" ng-click="saveGen()" ng-disabled="!f.name">{{ sure ? \'Overwrite\' : \'Save\' }}</button>' +
+              '</div>' +
+              '<div class="br-status" ng-if="tab === \'gen\' && sure">A route of that name exists: its times are lost</div>' +
+              '<div class="br-info" ng-if="tab !== \'gen\'">' +
                 '<div class="br-col">' +
                   '<textarea ng-if="info.mine" maxlength="500" placeholder="describe this route" ng-model="f.desc" ng-focus="typing(true)" ng-blur="typing(false)"></textarea>' +
                   '<button ng-if="info.mine && f.desc !== info.desc" ng-click="saveDesc()" style="flex:none">Save description</button>' +
@@ -189,11 +204,12 @@ angular.module('beamng.apps')
       // (while typing, the keys must not drive the car)
       scope.typing = function (on) { bngApi.engineLua('setCEFTyping(' + !!on + ')') }
       // the routes menu's tabs: the players' own routes, and the shipped ones by kind (presets.json)
-      scope.tabs = [['user', 'Custom'], ['road', 'Road races'], ['scenic', 'Scenic']]
+      scope.tabs = [['user', 'Custom'], ['road', 'Road races'], ['scenic', 'Scenic'], ['gen', 'Generate']]
       scope.tab = 'user'
       scope.inTab = function (r) { return (r.kind || 'user') === scope.tab }
       scope.setTab = function (t) {                      // (not tab = t in the template: ng-if's own scope would keep it)
         scope.tab = t
+        if (t === 'gen') return showDraft()
         var first = scope.s.routes.filter(scope.inTab)[0]
         if (first) scope.show(first.name)
       }
@@ -274,6 +290,39 @@ angular.module('beamng.apps')
           })
         })
       }
+      // the Generate tab: the generated route shown as a saved one is (beamrace.lua: generate, BeamRaceDraft)
+      scope.g = { km: 10, loop: false, main: false }
+      scope.draft = {}
+      scope.generate = function () {
+        scope.sure = null
+        lua('generate', { km: Math.max(1, Math.min(300, +scope.g.km || 10)), loop: !!scope.g.loop, main: !!scope.g.main })
+      }
+      function showDraft () {
+        scope.shown = null
+        scope.sure = null
+        scope.info = { line: scope.draft.line, stops: scope.draft.stops }
+        scope.map = { tiles: [] }
+        setTimeout(function () { scope.$evalAsync(draw) })
+      }
+      var saving = null          // (the name just saved: shown in Custom once the server lists it)
+      scope.saveGen = function () {
+        if (!scope.f.name) return
+        if (!scope.sure && named(scope.f.name)) { scope.sure = scope.f.name; return }
+        saving = scope.f.name
+        lua('save', scope.f.name)
+        scope.f.name = ''
+        scope.sure = null
+        scope.typing(false)
+      }
+      scope.$on('BeamRaceDraft', function (event, d) {
+        scope.$evalAsync(function () {
+          d = d || {}
+          if (!Array.isArray(d.line) || d.line.length < 2) d.line = null     // (an empty Lua table comes as {})
+          if (!Array.isArray(d.stops)) d.stops = []
+          scope.draft = d
+          if (scope.over && scope.tab === 'gen') showDraft()
+        })
+      })
       scope.$on('BeamRaceShare', function (event, d) {
         scope.$evalAsync(function () { scope.shared = d || {} })
       })
@@ -309,7 +358,10 @@ angular.module('beamng.apps')
         return s.selected ? 'Ready' : 'No route picked'
       }
       scope.pick = function (name) { lua('select', name); scope.close() }
-      scope.d = function () { return named(scope.shown) || { top: [] } }   // (gone meanwhile, deleted: an empty page)
+      scope.d = function () {           // (gone meanwhile, deleted: an empty page)
+        if (scope.tab === 'gen') return scope.draft.line ? { title: 'Generated route', dist: scope.draft.dist, cps: scope.draft.cps, top: [] } : { title: 'Generate a route', top: [] }
+        return named(scope.shown) || { top: [] }
+      }
       scope.day = function (s) { return s ? new Date(s * 1000).toISOString().slice(0, 10) : '' }
       scope.del = function (name) {
         if (scope.sure !== name) { scope.sure = name; return }
@@ -342,7 +394,8 @@ angular.module('beamng.apps')
           scope.s = data
           // (a race or replay under way: the road, not the overview)
           if (data.replay || data.state === 'loading' || data.state === 'countdown' || data.state === 'running') scope.close()
-          if (scope.over && !named(scope.shown)) {     // (deleted meanwhile, or the routes only now here)
+          if (saving && named(saving)) { scope.tab = 'user'; scope.show(saving); saving = null }
+          if (scope.over && scope.tab !== 'gen' && !named(scope.shown)) {     // (deleted meanwhile, or the routes only now here)
             var first = data.routes.filter(scope.inTab)[0]
             if (first) scope.show(first.name)
           }
