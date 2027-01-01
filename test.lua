@@ -121,9 +121,10 @@ local function newClient(pid, name, lat, lon)
     gpsRoute = function() return c.gpsState and { dist = 2000, points = c.road } end,
     gpsSetRoute = function(pts)
       c.gpsSet = pts
-      local w = {}
-      for i = 1, #pts - 1 do w[i] = pts[i] end
-      c.gpsState = { lat = pts[#pts].lat, lon = pts[#pts].lon, waypoints = w }
+      local w = {}                                 -- (as BeamNG.Earth's routeStops: { lat, lon } or { lat = , lon = })
+      for i = 1, #pts do w[i] = { lat = pts[i].lat or pts[i][1], lon = pts[i].lon or pts[i][2] } end
+      local f = table.remove(w)
+      c.gpsState = { lat = f.lat, lon = f.lon, waypoints = w }
       return true
     end,
     gpsClear = function() c.gpsState, c.gpsSet = nil, nil end,
@@ -872,6 +873,51 @@ alice.M.ui('start', 'long-x')
 alice.M.ui('refresh')
 check(uiState(alice).flags == false, 'the flags option off (on by default)')
 alice.M.ui('stop')
+
+do      -- a generated route: the fake GPS drives straight from the car through its stops
+  local gen = newClient(2, 'Gen', 50.9, 7.3)
+  local ref = 'B 1'
+  gen.api.gpsRoute = function()
+    if not gen.gpsSet then return end
+    local pts, d = { { gen.lat, gen.lon } }, 0
+    for _, p in ipairs(gen.gpsSet) do                  -- (as BeamNG.Earth's routeStops: { lat, lon } or { lat = , lon = })
+      local q, la, lo = pts[#pts], p.lat or p[1], p.lon or p[2]
+      d = d + math.sqrt(((la - q[1]) * 111320) ^ 2 + ((lo - q[2]) * 111320 * math.cos(math.rad(q[1]))) ^ 2)
+      pts[#pts + 1] = { la, lo }
+    end
+    return { points = pts, dist = d, steps = { { distance = d, ref = ref } } }
+  end
+  local function run(o)
+    gen.M.ui('generate', o)
+    for _ = 1, 80 do gen.M.onUpdate(0.5, 0.5) end
+    return gen.ui.BeamRaceDraft or {}
+  end
+  local d = run({ km = 5 })
+  check(not d.busy and d.line and #d.line > 1 and math.abs(d.dist / 5000 - 1) <= 0.2 and d.text == nil,
+    'generate: an A to B route of about the asked length')
+  local pts = gen.gpsSet
+  check(#pts == d.cps + 3 and d.cps >= 2 and math.abs(pts[1][1] - 50.9) < 1e-9, 'generate: the GPS route, the car its spawn point')
+  table.remove(gen.gpsState.waypoints, 1)               -- (the GPS passed the spawn point at once)
+  gen.M.ui('save', 'gen-ab')
+  local r = routes()['gen-ab']
+  check(r and #r.points == #pts and r.by == 'Gen', 'generate: saved with its spawn point, as a planned route')
+  d = run({ km = 4, loop = true })
+  pts = gen.gpsSet
+  check(d.line and pts[2][1] == pts[#pts][1] and pts[2][2] == pts[#pts][2], 'generate: a circuit ends on its start line')
+  ref = nil
+  d = run({ km = 4, main = true })
+  check(d.line and (d.text or ''):find('closest') and d.text:find('main roads'), 'generate: without main roads the closest try, and why')
+  local o = { km = 3 }
+  local line = { { 50.9, 7.3 }, { 50.9 + 2000 / 111320, 7.3 }, { 50.9 + 1000 / 111320, 7.3 } }
+  check(select(2, gen.M._gen.check(line, {}, o)) == 'runs over itself', 'generate: a road driven out and back is refused')
+  line = { { 50.9, 7.3 }, { 50.9 + 3000 / 111320, 7.3 } }
+  check(gen.M._gen.check(line, {}, o) == 0, 'generate: a straight road of the length fits')
+  local function at(e, n) return { 50.9 + n / 111320, 7.3 + e / (111320 * math.cos(math.rad(50.9))) } end
+  line = { at(0, 0), at(40, 0), at(40, -1000), at(1040, -1000), at(1040, 0), at(40, 0), at(0, 0) }   -- (from a side street)
+  pts = gen.M._gen.stops(line, { km = 4, loop = true })
+  check(pts[1][2] > at(35, 0)[2] and pts[2][1] == pts[#pts][1], 'generate: a circuit from a side street starts on its loop')
+  gen.env.TriggerServerEvent('brcCmd', enc({ c = 'delete', a = 'gen-ab' }))
+end
 
 print(fails == 0 and 'ALL PASS' or (fails .. ' FAILED'))
 os.exit(fails == 0 and 0 or 1)

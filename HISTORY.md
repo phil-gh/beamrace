@@ -51,3 +51,7 @@ Short record of the work so far (Dec 2026).
 22. **Dev links and BeamMP:** with the dev setup linked in, a race started on a real BeamMP server never loaded for
     that player (announced, then nothing): the client registers its event handlers once, in single player, and the
     dev extension kept them to itself. BeamMP now gets them too.
+23. **Generated routes:** the route overview's Generate tab: A → B or a circuit of a chosen length from the car, optionally
+    on main roads, planned by BeamNG.Earth's GPS and checked (length, no road driven twice, a circuit's way through its
+    start line); it becomes the GPS route, saved as a planned one. A saved route's map line now finds stops between
+    the GPS line's points too.

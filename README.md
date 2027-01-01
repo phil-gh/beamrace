@@ -67,6 +67,12 @@ routes are described (500 characters; only their creator) and deleted (click twi
 **Export** copies one of your server's own routes (not a shipped one) to the clipboard as a string (`BR1:…`: stops,
 map line, length, description; no times), and **Import from clipboard** saves such a string after showing what it holds,
 under a free name (`name-2`, …) as yours.
+The **Generate** tab makes a new route from where your car is: **A → B** or **Circuit**, its length in km, and **Main
+roads only** (most of it on numbered roads: B 27, SS38, US 180). **Generate** plans random stops round the car with
+BeamNG.Earth's GPS until one fits (about the length, never over the same road twice, a circuit through its start line
+the right way; after 16 plans the closest) and shows it on the map: spawn point, start line, 8 checkpoints, finish. It
+is your GPS route then: save it under a name there (as **Save route** would), or **Generate another**. Each player
+generates their own; where roads are few (a canyon rim) a circuit or a length may not exist.
 ✕ or Esc closes it, so do a start, a replay and driving off. The map is BeamNG.Earth's world map; the line is the road
 the GPS planned when the route was saved (a route saved before that: its stops joined straight, until saved again).
 The main view shows your clock, last time and the record, and during a race the standings and **End race**. Someone's
