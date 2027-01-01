@@ -111,6 +111,14 @@ angular.module('beamng.apps')
                   '</button>' +
                 '</div>' +
               '</div>' +
+              '<div class="br-status" ng-if="shared.error">{{ shared.error }}</div>' +
+              '<div class="br-status" ng-if="shared.copied">{{ shared.copied }} copied to the clipboard</div>' +
+              '<div class="br-status" ng-if="shared.name">{{ shared.name }} · {{ shared.km ? shared.km.toFixed(1) + \' km · \' : \'\' }}{{ shared.cps }} CP</div>' +
+              '<div class="br-buttons" style="flex:none">' +
+                '<button ng-if="!shared.name" ng-click="ui(\'paste\')" title="an exported route from the clipboard">Import from clipboard</button>' +
+                '<button ng-if="shared.name" ng-click="shared = {}">Cancel</button>' +
+                '<button class="br-go" ng-if="shared.name" ng-click="ui(\'import\'); setTab(\'user\')">Import</button>' +
+              '</div>' +
             '</div>' +
             '<div class="br-main">' +
               '<div class="br-head"><b class="br-cut" style="font-size:20px">{{ d().title || d().name || \'No route\' }}</b>' +
@@ -149,6 +157,7 @@ angular.module('beamng.apps')
               '</div>' +
               '<div class="br-buttons" ng-if="d().name">' +
                 '<button class="br-red" style="flex:.5" ng-if="!d().kind" ng-click="del(d().name)">{{ sure === d().name ? \'Really delete?\' : \'Delete\' }}</button>' +
+                '<button ng-if="!d().kind" ng-click="ui(\'export\', d().name)" ng-disabled="d().old" title="copy the route as a string">Export</button>' +
                 '<button ng-click="ui(\'teleport\', d().name); close()" ng-disabled="d().old || held()">Teleport</button>' +
                 '<button ng-click="pick(d().name)" ng-disabled="d().old">Pick</button>' +
                 '<button class="br-go" ng-click="ui(\'start\', d().name); close()" ng-disabled="d().old">START</button>' +
@@ -164,6 +173,7 @@ angular.module('beamng.apps')
       scope.f = { name: '', desc: '' }
       scope.over = false
       scope.info = {}
+      scope.shared = {}
       scope.map = { tiles: [] }
       scope.view = 'main'
       scope.sure = null
@@ -200,6 +210,7 @@ angular.module('beamng.apps')
         if (!scope.over) return
         scope.over = false
         scope.sure = null
+        scope.shared = {}
         scope.typing(false)
         clearTimeout(tileTimer)
       }
@@ -263,6 +274,9 @@ angular.module('beamng.apps')
           })
         })
       }
+      scope.$on('BeamRaceShare', function (event, d) {
+        scope.$evalAsync(function () { scope.shared = d || {} })
+      })
       scope.$on('BeamRaceInfo', function (event, d) {
         scope.$evalAsync(function () {
           if (!d || d.name !== scope.shown) return

@@ -183,13 +183,81 @@ function M.tiles(list)
   return out
 end
 
--- the app's buttons: info NAME, desc { name, desc }, refresh, select NAME, ghost (cycle car / box / off), teleport NAME, save NAME, start NAME, delete NAME, stop
+-- a route as a string to share: BR1: and base64 of its JSON, the points as Google's encoded polyline (~1 m, short)
+local SHARE, SHARE_MAX = 'BR1:', 20000
+local pasted = nil       -- the route read from the clipboard, till the app's Import confirms it
+local function packPoints(pts)
+  local out, last = {}, { 0, 0 }
+  for _, p in ipairs(pts) do
+    for k = 1, 2 do
+      local v = math.floor(p[k] * 1e5 + 0.5)
+      local d = v - last[k]
+      last[k], d = v, d < 0 and -2 * d - 1 or 2 * d
+      while d >= 32 do
+        out[#out + 1] = string.char(95 + d % 32)
+        d = math.floor(d / 32)
+      end
+      out[#out + 1] = string.char(63 + d)
+    end
+  end
+  return table.concat(out)
+end
+local function unpackPoints(s)
+  if type(s) ~= 'string' then return end
+  local pts, last, k, d, mul = {}, { 0, 0 }, 1, 0, 1
+  for i = 1, #s do
+    local c = s:byte(i) - 63
+    d, mul = d + c % 32 * mul, mul * 32
+    if c < 32 then
+      last[k] = last[k] + (d % 2 == 0 and d / 2 or -(d + 1) / 2)
+      if k == 2 then pts[#pts + 1] = { last[1] / 1e5, last[2] / 1e5 } end
+      k, d, mul = 3 - k, 0, 1
+    end
+  end
+  return pts
+end
+local function share(d)                -- to the app: { copied } | { name, km, cps } | { error }
+  local gh = g('guihooks')
+  if gh then gh.trigger('BeamRaceShare', d) end
+end
+local function onExport(data)
+  local d, b64, im = jsonDecode(data), g('mime'), g('ui_imgui')
+  if type(d) ~= 'table' or type(d.points) ~= 'table' then return end
+  -- (imgui's clipboard: the game's setClipboard writes nothing here)
+  if not (b64 and im) then return share({ error = 'no clipboard here' }) end
+  im.SetClipboardText(SHARE .. (b64.b64(jsonEncode({ n = d.name, p = packPoints(d.points), l = d.line and packPoints(d.line),
+    d = d.dist and math.floor(d.dist), t = d.desc }))))
+  share({ copied = d.name })
+end
+local function readShare()             -- the clipboard's route, or nil
+  local b64, im = g('mime'), g('ui_imgui')
+  local p = b64 and im and im.GetClipboardText()                  -- (a C string, or null)
+  local s = p ~= nil and require('ffi').string(p):gsub('%s', '')  -- (a chat may have wrapped it)
+  if not s or #s > SHARE_MAX or s:sub(1, #SHARE) ~= SHARE then return end
+  local ok, d = pcall(function() return jsonDecode((b64.unb64(s:sub(#SHARE + 1)))) end)
+  if not (ok and type(d) == 'table' and type(d.n) == 'string') then return end
+  local points = unpackPoints(d.p)
+  if not points or #points < 3 then return end
+  return { name = d.n, points = points, line = unpackPoints(d.l), dist = tonumber(d.d),
+    desc = type(d.t) == 'string' and d.t or nil }
+end
+
+-- the app's buttons: info NAME, desc { name, desc }, refresh, select NAME, ghost (cycle car / box / off), teleport NAME, save NAME, start NAME, delete NAME, stop,
+-- export NAME, paste (read an exported route off the clipboard), import (save the one pasted)
 function M.ui(cmd, arg)
   if cmd == 'refresh' then
     pushUi()
     send('brcCmd', { c = 'state' })
   elseif cmd == 'desc' then
     send('brcDesc', arg)
+  elseif cmd == 'paste' then
+    pasted = readShare()
+    share(pasted and { name = pasted.name, km = pasted.dist and pasted.dist / 1000, cps = #pasted.points - 3 }
+      or { error = 'no BeamRace route in the clipboard' })
+  elseif cmd == 'import' then
+    if pasted then send('brcImport', pasted) end
+    pasted = nil
+    share({})
   elseif cmd == 'select' then
     selected = arg
     pushUi()
@@ -784,6 +852,7 @@ local function register()
   add('brcState', onState, 'beamrace')
   add('brcReplay', onReplay, 'beamrace')
   add('brcInfo', onInfo, 'beamrace')
+  add('brcExport', onExport, 'beamrace')
   send('brcCmd', { c = 'hello' })
 end
 
